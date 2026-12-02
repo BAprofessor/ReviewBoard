@@ -1,0 +1,30 @@
+# Build outputs
+target/
+**/target/
+*.jar
+*.war
+*.ear
+
+# IDE & OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Logs & temp
+*.log
+logs/
+
+# Frontend build deps & outputs
+reviewboard-web/node_modules/
+reviewboard-web/.vite/
+reviewboard-app/src/main/resources/static/
+
+# Local secrets & overrides
+.env
+.env.*
+application-local.yml
+application-local.yaml
+**/src/main/resources/application-local.yml
+**/src/main/resources/application-local.yaml

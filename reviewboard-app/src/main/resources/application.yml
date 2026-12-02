@@ -1,0 +1,70 @@
+server:
+  port: 8083
+
+spring:
+  application:
+    name: reviewboard
+  config:
+    import: optional:classpath:application-local.yml
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:reviewboard}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: auto
+
+reviewboard:
+  llm:
+    default-base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
+    default-api-key: ${DASHSCOPE_API_KEY:}
+    timeout-seconds: 90
+    roles:
+      # 注：每个角色均可在 application-local.yml 中独立覆盖为 deepseek-v3 / deepseek-r1 / qwen-turbo 等模型。
+      # 若切为 deepseek-r1 需注意多轮 Tool Calling 下 reasoning_content 回传兼容性。
+      arch:
+        model-name: deepseek-v4.1-flash-1017
+        temperature: 0.2
+        max-tool-invocations: 8
+      security:
+        model-name: deepseek-v4.1-flash-1017
+        temperature: 0.2
+        max-tool-invocations: 8
+      perf:
+        model-name: deepseek-v4.1-flash-1017
+        temperature: 0.2
+        max-tool-invocations: 8
+      test:
+        model-name: deepseek-v4.1-flash-1017
+        temperature: 0.2
+        max-tool-invocations: 8
+      entity-extractor:
+        model-name: deepseek-v4.1-flash-1017
+        temperature: 0.0
+        max-tool-invocations: 0
+      conflict-judge:
+        model-name: deepseek-v4.1-flash-1017
+        temperature: 0.1
+        max-tool-invocations: 0
+  embedding:
+    base-url: https://dashscope.aliyuncs.com/compatible-mode/v1
+    api-key: ${DASHSCOPE_API_KEY:}
+    model-name: text-embedding-v4
+    dimensions: 1024
+    max-batch-size: 10
+  budget:
+    soft-limit: 45000
+    hard-limit: 60000
+    role-timeout-seconds: 90

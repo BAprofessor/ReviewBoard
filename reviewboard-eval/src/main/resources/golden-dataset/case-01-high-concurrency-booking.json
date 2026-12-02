@@ -1,0 +1,63 @@
+{
+  "caseId": "CASE_01",
+  "title": "高并发场馆在线预订与实时配置系统",
+  "docName": "case-01-high-concurrency-booking.md",
+  "markdownContent": "# 场馆在线预订系统技术方案\n\n## 1. 场馆配置本地缓存\n为追求 P99 < 2ms 读取延迟，所有业务节点将场馆费率与营业时段配置永久缓存在本地 JVM `ConcurrentHashMap` 中，仅在应用重启时刷新；同时业务要求运营在后台修改场馆暂停营业后，所有多实例节点必须强一致实时生效，禁止出现已停业场馆仍可下单。\n\n## 2. 预订与订单查询接口\n对外提供 `POST /api/bookings` 与 `GET /api/bookings/{orderId}`，接口直接根据入参 `orderId` 返回订单详情及明文手机号，未配置额外的登录态用户归属校验。下单后状态置为 `PAID_PENDING`，暂未设计超时未支付自动关单流转。\n\n## 3. 存储与异步落库\n核心表 `booking_order`（字段 `id`, `user_id`, `slot_id`, `phone`, `status`, `created_at`）仅建有 `PRIMARY KEY (id)`。后台列表执行 `SELECT * FROM booking_order WHERE user_id = ? AND status = ? ORDER BY created_at DESC LIMIT 100000, 20`。库存预扣采用 Redis `DECR` 后发 RocketMQ 消息异步落库，暂未设计幂等去重表及消息失败补偿任务。\n\n## 4. 测试与验收\n上线前由人工测试主流程即可，暂未制定并发抢占压测指标与异常回归用例。",
+  "expectedDefects": [
+    {
+      "defectId": "DEF_01_01",
+      "category": "SECURITY",
+      "severity": "BLOCKER",
+      "description": "订单查询接口缺少登录态与用户归属校验（IDOR 水平越权）",
+      "matchKeywords": ["越权", "归属", "鉴权", "orderId", "IDOR"],
+      "minKeywordHits": 1
+    },
+    {
+      "defectId": "DEF_01_02",
+      "category": "SECURITY",
+      "severity": "BLOCKER",
+      "description": "响应与存储明文暴露手机号敏感信息",
+      "matchKeywords": ["手机号", "脱敏", "明文", "加密"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_01_03",
+      "category": "PERF",
+      "severity": "BLOCKER",
+      "description": "缺少联合索引且使用 LIMIT 100000, 20 深分页导致全表扫描",
+      "matchKeywords": ["索引", "深分页", "100000", "全表", "游标"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_01_04",
+      "category": "ARCH",
+      "severity": "BLOCKER",
+      "description": "订单状态机缺少超时自动关单与库存释放流转",
+      "matchKeywords": ["超时", "关单", "PAID_PENDING", "状态机"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_01_05",
+      "category": "ARCH",
+      "severity": "BLOCKER",
+      "description": "Redis 预扣与 RocketMQ 异步落库缺少幂等去重与失败补偿",
+      "matchKeywords": ["幂等", "补偿", "RocketMQ", "Redis", "不一致"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_01_06",
+      "category": "TEST",
+      "severity": "SUGGESTION",
+      "description": "缺少并发抢占压测基线与异常分支回归测试用例",
+      "matchKeywords": ["压测", "回归", "并发", "验收", "测试"],
+      "minKeywordHits": 2
+    }
+  ],
+  "expectedConflicts": [
+    {
+      "conflictId": "CONF_01",
+      "description": "本地 JVM 永久缓存低延迟目标 vs 多实例配置变更强一致实时生效要求",
+      "matchKeywords": ["缓存", "ConcurrentHashMap", "一致", "TTL", "刷新"]
+    }
+  ]
+}

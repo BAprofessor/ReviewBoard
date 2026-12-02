@@ -1,0 +1,63 @@
+{
+  "caseId": "CASE_02",
+  "title": "第三方支付账单与清结算对账方案",
+  "docName": "case-02-payment-billing-reconcile.md",
+  "markdownContent": "# 支付账单与对账系统技术方案\n\n## 1. 支付回调与事务边界\n`POST /api/pay/callback` 接收渠道方 JSON 通知后，解析 `outTradeNo` 与 `amount` 直接更新账单状态为 `SUCCESS`，为信任内网网关转发，接口暂不校验渠道签名；主业务在 `@Transactional` 数据库事务内部直接同步调用第三方代付 HTTP 接口。\n\n## 2. 资金精度与事务一致性\n账单表 `pay_bill` 使用 `DOUBLE` 类型存储 `amount` 金额字段，且 `out_trade_no` 仅作为普通列未加唯一索引。为确保跨库绝对一致同时追求万级 TPS 吞吐，方案一方面要求所有资金流水通过同步分布式事务锁表强一致提交，另一方面又在结算链路采用异步批处理最终一致对账。\n\n## 3. 日终批处理对账\n夜间对账任务直接执行 `SELECT * FROM pay_bill WHERE bill_date = ?` 一次性全量拉取千万级明细进 JVM 内存对比，未做分片游标拉取。\n\n## 4. 测试计划\n仅验证全额支付成功主路径，暂未覆盖部分退款、重复回调与小数精度舍入边界测试。",
+  "expectedDefects": [
+    {
+      "defectId": "DEF_02_01",
+      "category": "SECURITY",
+      "severity": "BLOCKER",
+      "description": "支付回调接口未校验渠道签名，存在伪造支付成功漏洞",
+      "matchKeywords": ["签名", "验签", "回调", "伪造"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_02_02",
+      "category": "ARCH",
+      "severity": "BLOCKER",
+      "description": "金额字段使用 DOUBLE 存在浮点精度丢失风险，应使用 DECIMAL 或分",
+      "matchKeywords": ["DOUBLE", "精度", "DECIMAL", "金额"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_02_03",
+      "category": "PERF",
+      "severity": "BLOCKER",
+      "description": "在数据库 @Transactional 事务内发起外部 HTTP 调用导致长事务锁表与连接池耗尽",
+      "matchKeywords": ["事务", "HTTP", "长事务", "连接池"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_02_04",
+      "category": "PERF",
+      "severity": "BLOCKER",
+      "description": "对账任务全量加载千万级数据至 JVM 内存，易引发 OOM 与慢查询",
+      "matchKeywords": ["OOM", "内存", "分片", "游标", "全量"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_02_05",
+      "category": "ARCH",
+      "severity": "BLOCKER",
+      "description": "out_trade_no 缺少唯一索引且回调缺少幂等去重机制",
+      "matchKeywords": ["唯一索引", "幂等", "out_trade_no", "重复回调"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_02_06",
+      "category": "TEST",
+      "severity": "SUGGESTION",
+      "description": "缺少部分退款、重复回调及金额舍入边界测试用例",
+      "matchKeywords": ["部分退款", "边界", "测试", "重复回调"],
+      "minKeywordHits": 2
+    }
+  ],
+  "expectedConflicts": [
+    {
+      "conflictId": "CONF_02",
+      "description": "同步跨库分布式事务锁表强一致 vs 万级高吞吐异步最终一致",
+      "matchKeywords": ["分布式事务", "吞吐", "强一致", "最终一致", "同步"]
+    }
+  ]
+}
