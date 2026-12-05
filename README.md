@@ -1,127 +1,173 @@
 # ReviewBoard
 
-多智能体技术方案与代码联合评审系统（Java 21 + Spring Boot 3.4 + LangChain4j 1.x + MySQL 8 + Vue 3）。
+> 一句话：让四个不同立场的 AI 角色对同一份技术方案各自取证评审，再用**确定性流水线**把它们的发现做证据回读、冲突聚类和单轮裁决，最终产出一份引用可定位、分歧有结论的评审报告。
 
-输入一份 Markdown 技术设计方案（可选关联本地只读 Git 代码仓库），系统通过六阶段确定性流水线并行调度架构、安全、性能、测试四位 AI 角色取证评审，结合证据回读校验与跨角色冲突质询，输出可定位原文、有分歧裁决的结构化评审报告。
+`Java 21` · `Spring Boot 3.4` · `LangChain4j 1.24` · `MySQL 8` · `Flyway` · `MyBatis-Plus` · `Vue 3 + Vite`
 
-## 核心流水线与特性
+输入一份 Markdown 技术设计方案（可选关联一个本地只读 Git 仓库做代码核验），输出 Markdown 评审报告。规模：91 个 Java 类、5 张表、19 个单元测试类（app 17 + eval 2）、3 份金标评测用例。
 
-### 六阶段评审编排（S1 ~ S6）
-1. **S1 文档解析与前置实体抽取**：基于 CommonMark AST 按标题层级分块落库，构建任务级 `InMemoryEmbeddingStore`（余弦相似度 + 关键词 RRF 融合，无 Embedding Key 时自动降级为纯关键词检索），并前置抽取标准实体词表（`ENT_01 ~ ENT_20`）。
-2. **S2 虚拟线程四角色并行取证**：使用 Java 21 虚拟线程并发运行 `ARCH`（架构）、`SECURITY`（安全）、`PERF`（性能）、`TEST`（测试）四角色 Agent，按角色限制最大工具调用轮次并共享统一截止超时，单角色失败自动隔离降级。
-3. **S3 滑动窗口证据回读校验**：对模型引用的 `quote` 执行两级归一化匹配（精确子串 + 滑动窗口 Levenshtein 相似度 ≥ 0.85），反算精确字符偏移并回填实际命中分块；未通过校验的发现按严重度分级降级（`BLOCKER → SUGGESTION`、`SUGGESTION → INFO`、`INFO` 丢弃）。
-4. **S4 跨角色冲突聚类与关系判定**：按标准实体锚点分桶，对同实体跨角色发现进行三态关系判定（`DUPLICATE` / `COMPLEMENT` / `CONTRADICT`）。
-5. **S5 无状态单轮定向交叉质询**：仅针对 `CONTRADICT` 互斥分歧提取精简摘要发往双方模型进行单轮反驳，由仲裁模型裁决为 `RESOLVED_A`、`RESOLVED_B`、`COMPROMISE` 或 `UNRESOLVED`。
-6. **S6 共识归并与报告渲染**：通过并查集合并 `DUPLICATE` 跨角色共识发现，渲染结构化 Markdown 评审报告。
+---
 
-### 工程与交互能力
-- **双模式自适应与只读安全沙箱**：支持 `DOC_ONLY`（纯设计文档）与 `DOC_WITH_REPO`（方案 + 本地代码仓库联合核验）；各角色在构建期静态绑定专属只读工具，`RepoPathSandbox` 拦截绝对路径、路径穿越、符号链接逃逸及 `.env`、`application-local.yml`、`*.key`/`*.pem` 等敏感配置文件。
-- **预算保护与全链路可观测**：基于 LangChain4j `ChatModelListener` 采集每次调用的 Token、工具调用次数与耗时（落库 `llm_telemetry_log`）；支持软硬双阈值 Token 预算控制（触及 Soft Limit 自动跳过 S4/S5 质询保底出报告）。
-- **实时工作台体验**：支持 SSE 实时阶段与四角色进度推送、运行中任务中止、原文与问题对照高亮定位、基于历史任务参数重跑、批量删除及两版评审结果对比。
+## 1. 要解决什么问题
 
-## 模块结构
+技术方案评审的痛点是「视角不全」和「结论不可追踪」：架构、安全、性能、测试四个角度的意见往往分散在不同人手里，谁说了算没有定论；而让单个大模型做评审，会稳定地出现两类问题——**编造原文里没有的内容**（幻觉），以及**自相矛盾的结论**（同一段代码既说没校验又说校验了，无人裁决）。
 
-- `reviewboard-app`：核心后端模块（领域模型、S1~S6 编排、四角色 Agent 与只读工具沙箱、Flyway + MyBatis-Plus 持久层、REST/SSE API 与 CLI 入口）
-- `reviewboard-eval`：Golden Dataset 自动化基准评测模块（内置 3 份示例金标用例，统计 Recall、Precision、含 S3 丢弃项的幻觉率与冲突检出率）
-- `reviewboard-web`：Vue 3 + Vite 交互式评审工作台（开发模式运行于 `5173` 端口，自动代理 `/api` 到后端 `8083`）
+这个项目把这两类问题当成一等公民来治理：
 
-## 环境要求
+| 问题 | 治理手段 |
+|---|---|
+| 模型编造引用 | 每条发现必须带原文 `quote`，S3 拿 quote 回原文做两级匹配，对不上的降级或丢弃 |
+| 角色之间结论冲突 | S4 按标准实体把发现聚到一起判定关系，互斥的送 S5 让双方各自反驳、仲裁模型裁决 |
+| 重复发现淹没报告 | 同实体同结论的 `DUPLICATE` 用并查集合并成一条共识 |
+| 成本失控 | Token 双阈值预算 + 每角色工具调用轮次上限 + 统一截止超时 |
+| 评审过程黑盒 | SSE 实时推送阶段与四角色进度，全量 LLM/工具调用埋点落库 |
 
-- JDK 21+
-- Maven 3.9+
-- MySQL 8.0 / 8.4
-- Node.js 18+
-- OpenAI 兼容模型 API Key（默认兼容阿里云百炼 DashScope）
+## 2. 为什么是「确定性流水线」而不是「让 Agent 自己编排」
 
-## 本地启动步骤
+这是本项目的核心设计取舍，也是和多数 Agent Demo 的区别：
 
-### 1. 初始化 MySQL 数据库
+- **可复现**：S1→S6 顺序固定，同一份输入走的是同一条链路，评测集才能做回归对比。自由编排的 Agent 每次走的路径不同，指标无法归因。
+- **可观测**：每个阶段有明确入出参和耗时，出问题能定位到阶段而不是「模型这次没想明白」。
+- **可降级**：预算耗尽跳过 S4/S5 仍能出报告；单角色失败只丢那一路发现，不影响整体。自由编排里一个环节崩掉通常整套崩掉。
+- **把不确定性压到最小单元**：LLM 只负责「读材料、提发现、做判断」，流程控制、证据核验、合并去重全是确定性代码。代码能做的事不交给模型。
 
-```powershell
+代价是灵活性：新增评审维度需要改流水线，而不是加一句提示词。这是有意的——评审结果的稳定性比扩展性重要。
+
+## 3. 六阶段流水线
+
+```mermaid
+flowchart TD
+    IN[设计文档 Markdown<br/>可选：本地代码仓] --> S1
+    S1["S1 解析与实体抽取<br/>CommonMark AST 分块 · 混合检索索引 · ENT_01~ENT_20"] --> S2
+    S2["S2 四角色并行取证<br/>虚拟线程 · 角色专属只读工具"] --> S3
+    S3["S3 证据回读校验<br/>引用反查原文 · 严重度降级"] --> S4
+    S4["S4 冲突聚类<br/>实体锚点分桶 · DUPLICATE/COMPLEMENT/CONTRADICT"] --> S5
+    S5["S5 单轮交叉质询<br/>仅针对 CONTRADICT 对"] --> S6
+    S6["S6 共识合并与渲染<br/>并查集去重 · Markdown 报告"] --> OUT[结构化评审报告]
+```
+
+| 阶段 | 做什么 | 关键实现 |
+|---|---|---|
+| **S1** | 按 Markdown 标题层级切块落库；建任务级内存向量索引，余弦相似度 + 关键词做 RRF 融合（无 Embedding Key 时自动降级为纯关键词）；预抽标准实体词表 `ENT_01~ENT_20` 作为后续聚类的锚点 | `pipeline/s1/MarkdownAstChunker`、`TaskHybridSearchIndex`、`CanonicalEntityExtractor` |
+| **S2** | 四个角色并发评审，各自带证据引用产出结构化发现；角色间不共享上下文，避免互相污染 | `pipeline/s2/S2ParallelReviewService`、`agent/*Reviewer` |
+| **S3** | 每条发现的 `quote` 先做精确子串匹配，失败再走滑动窗口 Levenshtein，相似度 ≥ **0.85** 视为命中并反算精确字符偏移；未通过的按严重度降级（`BLOCKER→SUGGESTION`、`SUGGESTION→INFO`、`INFO` 丢弃） | `verifier/SlidingWindowVerifier`、`S3VerifyResult` |
+| **S4** | 按实体锚点分桶比对各角色发现，判定 `DUPLICATE` / `COMPLEMENT` / `CONTRADICT` 三态关系 | `conflict/ConflictClusterService` |
+| **S5** | 只对 `CONTRADICT` 的互斥对，抽出精简摘要发回双方模型做**单轮**反驳，由仲裁模型裁成 `RESOLVED_A` / `RESOLVED_B` / `COMPROMISE` / `UNRESOLVED` | `conflict/CrossChallengeService`、`DebateRecord` |
+| **S6** | `DUPLICATE` 关系用并查集合并成跨角色共识发现，渲染带原文定位的 Markdown 报告 | `report/MarkdownReportRenderer` |
+
+## 4. 四角色与工具权限隔离
+
+各角色的工具在**构建期静态装配**（`tool/RoleToolFactory`），不是运行期由模型自选，角色拿不到的路径压根不存在于它的工具集里：
+
+| 角色 | 定位 | 专属工具 | 通用工具 |
+|---|---|---|---|
+| `ARCH` | 架构视角：分层、依赖方向、耦合 | `PackageStructureTool` | `DocSearchTool` |
+| `SECURITY` | 安全视角：鉴权、注入、密钥、越权 | `CodeGrepTool`、`PomDepTool` | `DocSearchTool` |
+| `PERF` | 性能视角：索引、N+1、锁与事务边界 | `MyBatisSqlTool` | `DocSearchTool` |
+| `TEST` | 测试视角：覆盖盲区、断言有效性 | `TestScanTool` | `DocSearchTool` |
+
+运行模式决定工具是否装配：`DOC_ONLY`（纯文档）时每个角色只有文档检索；`DOC_WITH_REPO` 时才额外挂载代码工具。
+
+**只读沙箱四道防线**（`tool/RepoPathSandbox`）：拒绝绝对路径与 `C:` 形式盘符、`normalize()` 后校验未逃出仓库根、跟随符号链接后再校验真实路径、按文件名黑名单拦截 `.env` / `application-local.yml` / `*.key` / `*.pem` / `*.p12` / `*.jks` 等敏感文件。
+
+## 5. 工程实现要点
+
+- **虚拟线程并行**：Java 21 `Executors.newVirtualThreadPerTaskExecutor()`，四角色各自阻塞在模型 API 上互不抢占平台线程；共享统一截止超时（`role-timeout-seconds`，默认 90s），单角色超时或异常只记降级说明，不影响其他角色。
+- **Token 双阈值预算**：软阈值触发后跳过 S4/S5（保留 S1~S3 与 S6，降级出报告并声明「已跳过冲突质询」），硬阈值直接终止。阈值与用量随 SSE 实时上报。
+- **全链路可观测**：`ChatModelListener` 按角色与阶段采集每次模型调用的输入/输出 Token、耗时、工具调用次数与状态（`SUCCESS` / `TIMEOUT` / `ERROR`），落 `llm_telemetry_log` 表，前端 `ObservabilityPanel` 可逐条查看。
+- **实时交互**：SSE 推送阶段切换、四角色进度、Token 水位；支持运行中取消（协作式 `checkCancelled` 标志，在每个阶段间检查）、按历史任务参数重跑、批量删除、两次评审结果对比（`CompareModal`）。
+- **任务自愈**：`StaleTaskRecoveryRunner` 启动时回收上次进程残留的「运行中」任务，避免任务永久卡住。
+
+## 6. 数据模型（5 张表，Flyway 管理）
+
+| 表 | 作用 |
+|---|---|
+| `review_task` | 评审任务：模式、路径、状态、阶段、Token 用量 |
+| `doc_chunk` | 文档分块：章节路径、序号、原文、字符偏移、可选缓存的向量 |
+| `review_finding` | 评审发现：角色、严重度、原文引用与字符偏移、证据校验状态 |
+| `review_conflict` | 冲突关系：双方发现、三态关系、质询裁决结果 |
+| `llm_telemetry_log` | 调用埋点：模型、Token、耗时、工具调用明细 |
+
+迁移脚本：`reviewboard-app/src/main/resources/db/migration/V1__init_schema.sql`、`V2__add_dropped_finding_count.sql`。
+
+## 7. 接口
+
+13 个端点，其中 12 个挂在 `/api/v1/reviews` 下：
+
+| 类别 | 端点 |
+|---|---|
+| 任务 | `POST /`（同步）、`POST /async`（异步返回 `taskId`）、`GET /`、`GET /{taskId}`、`POST /{taskId}/cancel`、`DELETE /`（批量） |
+| 过程数据 | `GET /{taskId}/events`（SSE）、`/chunks`、`/findings`、`/conflicts`、`/telemetry` |
+| 结果 | `GET /{taskId}/report`（`text/markdown`） |
+| 健康 | `GET /api/v1/health`（模型与预算配置摘要） |
+
+## 8. 模块与目录
+
+```
+reviewboard-app/    核心后端：S1~S6 编排、四角色 Agent、只读沙箱、持久层、REST/SSE、CLI
+├── pipeline/       s1 解析分块与检索索引 · s2 并行评审
+├── agent/          四个角色 + 提示词构建 + 发现解析
+├── tool/           只读工具与路径沙箱（按角色静态装配）
+├── verifier/       S3 滑动窗口证据校验
+├── conflict/       S4 聚类判定 · S5 单轮质询
+├── report/         S6 共识合并与 Markdown 渲染
+├── orchestrator/   任务生命周期、阶段推进、SSE 事件、残留任务回收
+└── infrastructure/ LLM 工厂、预算、埋点、持久层
+reviewboard-eval/   Golden Dataset 评测：3 份金标用例 + Recall/Precision/幻觉率/冲突检出率
+reviewboard-web/    Vue 3 工作台：Composer、ProgressTheater、DebateArena、ObservabilityPanel、CompareModal
+```
+
+## 9. 启动
+
+环境：JDK 21+、Maven 3.9+、MySQL 8、Node 18+、OpenAI 兼容模型 API Key（默认走 DashScope `compatible-mode`）。
+
+```bash
+# 1. 建库
 mysql -u root -p < reviewboard-app/src/main/resources/db/init-database.sql
-```
 
-后端启动时 Flyway 会自动执行 `db/migration` 下的建表与表结构迁移脚本。
+# 2. 配密钥：环境变量或本地 profile
+#    DASHSCOPE_API_KEY=sk-xxx  DB_PASSWORD=xxx
+#    或复制 application-local.yml（已被 .gitignore 忽略）
 
-### 2. 配置密钥与数据库连接（二选一）
-
-- **方式一：环境变量**
-  设置 `DASHSCOPE_API_KEY` 与 `DB_PASSWORD`（可选覆盖 `DB_HOST`、`DB_PORT`、`DB_USERNAME`、`DB_NAME`）。
-- **方式二：本地 Profile 文件**
-  新建 `reviewboard-app/src/main/resources/application-local.yml`（已被 `.gitignore` 忽略），参考模板如下：
-
-```yaml
-spring:
-  datasource:
-    password: your-mysql-password
-
-reviewboard:
-  llm:
-    default-api-key: sk-your-api-key
-    # 可选：按角色独立覆盖模型名，例如 deepseek-v3 / qwen-plus / qwen-turbo
-    # roles:
-    #   arch:
-    #     model-name: deepseek-v3
-  embedding:
-    api-key: sk-your-api-key
-```
-
-### 3. 启动后端服务（端口 8083）
-
-```powershell
+# 3. 起后端（8083，Flyway 自动建表）
 mvn -pl reviewboard-app spring-boot:run -Dspring-boot.run.profiles=local
+
+# 4. 起前端（5173，自动代理 /api → 8083）
+cd reviewboard-web && npm install && npm run dev
 ```
 
-### 4. 启动前端工作台（端口 5173）
+角色模型可在 `application-local.yml` 里按角色独立覆盖（例如给 `security` 换更强的模型，或给 `entity-extractor` 换更便宜的小模型）。`reviewboard-web` 也支持 `npm run build` 后由后端直接托管，单端口访问 8083。
 
-```powershell
-cd reviewboard-web
-npm install
-npm run dev
+CLI 单次运行（无 Web 容器）：
+
+```bash
+mvn -pl reviewboard-app spring-boot:run -Dspring-boot.run.profiles=local \
+  "-Dspring-boot.run.arguments=--spring.main.web-application-type=none \
+   --cli.doc=docs/design.md --cli.repo=. --cli.out=report.md"
 ```
 
-启动后浏览器访问：**`http://localhost:5173/`**（Vite 已配置自动将 `/api` 代理至 `http://localhost:8083`）。
+## 10. 测试与评测
 
-> 可选：如需由后端单服务直接托管前端页面，可在 `reviewboard-web` 目录执行 `npm run build`（产物会输出到 `reviewboard-app/src/main/resources/static/`），之后启动后端直接访问 `http://localhost:8083/`。
-
-## 测试、CLI 与基准评测
-
-### 运行单元测试
-
-```powershell
-mvn clean test
+```bash
+mvn clean test          # 19 个单元测试类，纯离线，不起 MySQL、不调模型
 ```
 
-### CLI 单次运行入口
+覆盖 S1 分块与实体抽取、混合检索、S2 并行降级、S3 校验阈值、S4 聚类、S5 质询、S6 渲染、沙箱拦截、工具工厂、预算阈值、埋点监听、SSE 推送、残留任务回收。
 
-```powershell
-mvn -pl reviewboard-app spring-boot:run -Dspring-boot.run.profiles=local `
-  "-Dspring-boot.run.arguments=--spring.main.web-application-type=none --cli.doc=path/to/design.md --cli.repo=path/to/repo --cli.out=report.md"
-```
+金标评测（先起后端，再跑 `reviewboard-eval`）：
 
-### Golden Dataset 自动化评测（`reviewboard-eval`）
-
-先启动 `reviewboard-app` 服务（默认 `http://localhost:8083`），再运行内置金标评测集：
-
-```powershell
-mvn -pl reviewboard-eval exec:java -Dexec.mainClass=com.reviewboard.eval.HttpReviewBoardEvalRunner `
+```bash
+mvn -pl reviewboard-eval exec:java -Dexec.mainClass=com.reviewboard.eval.HttpReviewBoardEvalRunner \
   "-Dexec.args=--base-url=http://localhost:8083 --out=eval-report.md"
 ```
 
-如需评测外部目录中的自定义用例，可追加 `--dataset=path/to/golden-cases`。
+内置 3 份用例（高并发预订、支付对账、RBAC 重构），输出 Recall、Precision、幻觉率（含 S3 丢弃项）与冲突检出率。**注意**：样本量只有 3 份，指标用于回归对比（改一版比上一版好/差），不适合当作绝对能力宣称。
 
-## REST API & SSE 接口
+## 11. 已知边界
 
-- `GET /api/v1/health`：健康与模型/预算配置摘要
-- `GET /api/v1/reviews?limit=30`：查询历史评审任务列表
-- `POST /api/v1/reviews`：同步提交 Markdown 设计方案并等待 S1~S6 完成
-- `POST /api/v1/reviews/async`：异步提交评审任务（立即返回 `taskId`）
-- `POST /api/v1/reviews/{taskId}/cancel`：中止运行中/排队中的评审任务
-- `DELETE /api/v1/reviews`：批量删除已结束的历史评审任务（JSON 请求体 `{"taskIds":[...]}`）
-- `GET /api/v1/reviews/{taskId}/events`：SSE 实时订阅任务阶段、四角色进度与 Token 水位
-- `GET /api/v1/reviews/{taskId}`：查询任务状态、标准实体词表与 Token 用量
-- `GET /api/v1/reviews/{taskId}/chunks`：查询结构化文档分块
-- `GET /api/v1/reviews/{taskId}/findings`：查询经 S3 证据回读校验后的评审发现
-- `GET /api/v1/reviews/{taskId}/conflicts`：查询 S4 跨角色关系与 S5 单轮交叉质询裁决
-- `GET /api/v1/reviews/{taskId}/telemetry`：查询 LLM 与工具调用可观测埋点明细
-- `GET /api/v1/reviews/{taskId}/report`：获取渲染后的 Markdown 评审报告
+- **证据校验只覆盖文档引用**：代码路径引用靠工具参数与沙箱校验，没有做到「引用的一行代码必须被真实读取过」的强制核验，仍有靠模型描述代码的余地。
+- **冲突聚类依赖实体抽取质量**：S1 抽不出实体，S4 就聚不到一起，两端都会退化成「各说各话」。
+- **S5 只有单轮**：复杂分歧可能一轮反驳不够，多轮会显著增加成本所以没做。
+- **单机运行**：任务在 JVM 内并发执行，没有分布式调度与任务队列，多实例部署会重复取任务。
+- **无 LLM 结果缓存**：同一文档重复评审会重新付费，成本随重跑次数线性增长。
+- 沙箱是路径与文件名层面的防护，不做代码内容审计，不能替代真正的隔离执行环境。
