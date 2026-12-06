@@ -23,11 +23,11 @@ public class RepoPathSandbox {
     private static final Set<String> IGNORED_DIRS = Set.of(
             ".git", "target", "build", "node_modules", ".idea", "out", ".gradle");
     private static final Set<String> SENSITIVE_EXACT_NAMES = Set.of(
-            ".env", "application-local.yml", "application-local.yaml",
+            ".env", "application-local.yml", "application-local.yaml", "application-local.properties",
             "id_rsa", "id_rsa.pub", "id_ed25519", "id_ed25519.pub",
             ".npmrc", ".pypirc", ".netrc");
     private static final Set<String> SENSITIVE_EXTENSIONS = Set.of(
-            ".pem", ".key", ".p12", ".jks", ".pfx", ".keystore");
+            ".pem", ".key", ".p12", ".jks", ".pfx", ".keystore", ".crt", ".cer", ".der");
     private static final Set<String> CONFIG_EXTENSIONS = Set.of(
             ".yml", ".yaml", ".properties", ".json", ".txt");
 
@@ -78,6 +78,20 @@ public class RepoPathSandbox {
                     throw new IllegalArgumentException("禁止读取敏感配置文件: " + relativePath);
                 }
                 return realTarget;
+            } catch (IOException ex) {
+                throw new IllegalArgumentException("无法校验文件真实路径: " + relativePath, ex);
+            }
+        }
+        Path ancestor = candidate.getParent();
+        while (ancestor != null && !Files.exists(ancestor)) {
+            ancestor = ancestor.getParent();
+        }
+        if (ancestor != null) {
+            try {
+                Path realAncestor = ancestor.toRealPath();
+                if (!realAncestor.startsWith(canonicalRoot)) {
+                    throw new IllegalArgumentException("禁止通过符号链接访问仓库外文件: " + relativePath);
+                }
             } catch (IOException ex) {
                 throw new IllegalArgumentException("无法校验文件真实路径: " + relativePath, ex);
             }

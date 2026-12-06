@@ -86,8 +86,8 @@ public class ReviewBoardProperties {
 
     @Data
     public static class BudgetProperties {
-        private int softLimit = 45_000;
-        private int hardLimit = 60_000;
+        private int softLimit = 800_000;
+        private int hardLimit = 1_000_000;
         private int roleTimeoutSeconds = 90;
     }
 }

@@ -35,8 +35,8 @@ class ReviewBoardPropertiesTest {
             assertThat(props.getEmbedding().getModelName()).isEqualTo("text-embedding-v4");
             assertThat(props.getEmbedding().getDimensions()).isEqualTo(1024);
             assertThat(props.getEmbedding().getMaxBatchSize()).isEqualTo(10);
-            assertThat(props.getBudget().getSoftLimit()).isEqualTo(45_000);
-            assertThat(props.getBudget().getHardLimit()).isEqualTo(60_000);
+            assertThat(props.getBudget().getSoftLimit()).isEqualTo(800_000);
+            assertThat(props.getBudget().getHardLimit()).isEqualTo(1_000_000);
 
             assertThat(props.getLlm().getRoles()).containsKeys(
                     "arch", "security", "perf", "test", "entity-extractor", "conflict-judge");

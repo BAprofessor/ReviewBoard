@@ -65,6 +65,6 @@ reviewboard:
     dimensions: 1024
     max-batch-size: 10
   budget:
-    soft-limit: 8000000
-    hard-limit: 10000000
+    soft-limit: 800000
+    hard-limit: 1000000
     role-timeout-seconds: 90
