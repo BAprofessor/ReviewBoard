@@ -4,7 +4,7 @@
 
 `Java 21` · `Spring Boot 3.4` · `LangChain4j 1.24` · `MySQL 8` · `Flyway` · `MyBatis-Plus` · `Vue 3 + Vite`
 
-输入一份 Markdown 技术设计方案（可选关联一个本地只读 Git 仓库做代码核验），输出 Markdown 评审报告。规模：91 个 Java 类、5 张表、19 个单元测试类（app 17 + eval 2）、3 份金标评测用例。
+输入一份 Markdown 技术设计方案（可选关联一个本地只读 Git 仓库做代码核验），输出 Markdown 评审报告。规模：101 个主 Java 类（`reviewboard-app` 91 + `reviewboard-eval` 10）、5 张表、13 个接口、19 个单元测试类（app 17 + eval 2）、3 份金标评测用例。
 
 ---
 
@@ -48,9 +48,9 @@ flowchart TD
 
 | 阶段 | 做什么 | 关键实现 |
 |---|---|---|
-| **S1** | 按 Markdown 标题层级切块落库；建任务级内存向量索引，余弦相似度 + 关键词做 RRF 融合（无 Embedding Key 时自动降级为纯关键词）；预抽标准实体词表 `ENT_01~ENT_20` 作为后续聚类的锚点 | `pipeline/s1/MarkdownAstChunker`、`TaskHybridSearchIndex`、`CanonicalEntityExtractor` |
-| **S2** | 四个角色并发评审，各自带证据引用产出结构化发现；角色间不共享上下文，避免互相污染 | `pipeline/s2/S2ParallelReviewService`、`agent/*Reviewer` |
-| **S3** | 每条发现的 `quote` 先做精确子串匹配，失败再走滑动窗口 Levenshtein，相似度 ≥ **0.85** 视为命中并反算精确字符偏移；未通过的按严重度降级（`BLOCKER→SUGGESTION`、`SUGGESTION→INFO`、`INFO` 丢弃） | `verifier/SlidingWindowVerifier`、`S3VerifyResult` |
+| **S1** | 基于 CommonMark AST 按标题层级分块落库（默认上限 1200 字、100 字重叠）；构建任务级内存混合索引，采用 `text-embedding-v4` 向量检索 + 关键词打分加权 RRF 融合（`0.65 / (60 + vecRank) + 0.35 / (60 + kwRank)`，构建或查询阶段 Embedding 不可用均自动降级为纯关键词）；正则预提取 + LLM 归并抽取标准实体词表 `ENT_01~ENT_20`（失败时兜底最多 15 个正则实体） | `pipeline/s1/MarkdownAstChunker`、`TaskHybridSearchIndex`、`CanonicalEntityExtractor` |
+| **S2** | 四个角色并发评审，各自带证据引用产出结构化发现；角色间不共享上下文，单角色工具调用默认上限 8 轮，超限后走无工具优雅收口，避免互相污染与死循环 | `pipeline/s2/S2ParallelReviewService`、`agent/*Reviewer` |
+| **S3** | 同时覆盖**文档原文**（含相邻三块 `[chunk-1, chunk, chunk+1]` 防跨块截断）与**本地仓库源码**（经 `RepoPathSandbox.readTextFile` 读取）；每条发现的 `quote` 先做归一化精确子串匹配，失败再走滑动窗口 Levenshtein，相似度 ≥ **0.85** 视为命中并自动回算原文偏移修正引用；未通过者按严重度降级或丢弃（`BLOCKER→SUGGESTION`、`SUGGESTION→INFO`、`INFO` 丢弃并计数落库） | `verifier/SlidingWindowVerifier`、`S3VerifyResult` |
 | **S4** | 按实体锚点分桶比对各角色发现，判定 `DUPLICATE` / `COMPLEMENT` / `CONTRADICT` 三态关系 | `conflict/ConflictClusterService` |
 | **S5** | 只对 `CONTRADICT` 的互斥对，抽出精简摘要发回双方模型做**单轮**反驳，由仲裁模型裁成 `RESOLVED_A` / `RESOLVED_B` / `COMPROMISE` / `UNRESOLVED` | `conflict/CrossChallengeService`、`DebateRecord` |
 | **S6** | `DUPLICATE` 关系用并查集合并成跨角色共识发现，渲染带原文定位的 Markdown 报告 | `report/MarkdownReportRenderer` |
@@ -72,8 +72,9 @@ flowchart TD
 
 ## 5. 工程实现要点
 
-- **虚拟线程并行**：Java 21 `Executors.newVirtualThreadPerTaskExecutor()`，四角色各自阻塞在模型 API 上互不抢占平台线程；共享统一截止超时（`role-timeout-seconds`，默认 90s），单角色超时或异常只记降级说明，不影响其他角色。
-- **Token 双阈值预算**：软阈值触发后跳过 S4/S5（保留 S1~S3 与 S6，降级出报告并声明「已跳过冲突质询」），硬阈值直接终止。阈值与用量随 SSE 实时上报。
+- **虚拟线程并行与工具收口**：Java 21 `Executors.newVirtualThreadPerTaskExecutor()`，四角色各自阻塞在模型 API 上互不抢占平台线程；共享统一截止超时（`role-timeout-seconds`，默认 90s），单角色超时或异常自动隔离降级（`DEGRADED_DONE`）。单角色工具调用默认上限 8 轮（`maxSequentialToolsInvocations`），配套幻觉工具名纠正策略；触发轮次上限后通过 `finalizeWithoutTools()` 补齐未应答工具结果并以无工具模式强制收口产出 JSON。
+- **Token 软硬双阈值预算**：基于 `AtomicInteger` 并发累加任务级 Token，默认配置 **0.8M / 1M**（`800,000 / 1,000,000`）双阈值。软阈值触发后跳过 S4/S5（保留 S1~S3 与 S6，保底产出降级报告）；硬阈值为检查点式熔断，在 S2 角色启动前、S4/S5 每对判定前阻断后续调用。阈值与用量随 SSE 实时上报。
+- **任务级幂等复用**：提交时计算文档 SHA-256 哈希，若存在同哈希、同运行模式、同仓库路径的已完成任务且未传 `force=true`，直接复用历史结果；传 `force=true` 时递增 `runVersion` 重跑。
 - **全链路可观测**：`ChatModelListener` 按角色与阶段采集每次模型调用的输入/输出 Token、耗时、工具调用次数与状态（`SUCCESS` / `TIMEOUT` / `ERROR`），落 `llm_telemetry_log` 表，前端 `ObservabilityPanel` 可逐条查看。
 - **实时交互**：SSE 推送阶段切换、四角色进度、Token 水位；支持运行中取消（协作式 `checkCancelled` 标志，在每个阶段间检查）、按历史任务参数重跑、批量删除、两次评审结果对比（`CompareModal`）。
 - **任务自愈**：`StaleTaskRecoveryRunner` 启动时回收上次进程残留的「运行中」任务，避免任务永久卡住。
@@ -165,9 +166,10 @@ mvn -pl reviewboard-eval exec:java -Dexec.mainClass=com.reviewboard.eval.HttpRev
 
 ## 11. 已知边界
 
-- **证据校验只覆盖文档引用**：代码路径引用靠工具参数与沙箱校验，没有做到「引用的一行代码必须被真实读取过」的强制核验，仍有靠模型描述代码的余地。
-- **冲突聚类依赖实体抽取质量**：S1 抽不出实体，S4 就聚不到一起，两端都会退化成「各说各话」。
-- **S5 只有单轮**：复杂分歧可能一轮反驳不够，多轮会显著增加成本所以没做。
-- **单机运行**：任务在 JVM 内并发执行，没有分布式调度与任务队列，多实例部署会重复取任务。
-- **无 LLM 结果缓存**：同一文档重复评审会重新付费，成本随重跑次数线性增长。
-- 沙箱是路径与文件名层面的防护，不做代码内容审计，不能替代真正的隔离执行环境。
+- **证据校验的边界**：文档与本地代码均已接入回读校验，但跨块拼接命中的文档片段回算的是拼接段内相对偏移而非全文全局偏移；代码校验依赖模型给出正确的 `filePath`（未强校验该文件是否曾被工具读取过）。
+- **冲突聚类依赖实体抽取质量**：S1 抽不出实体时兜底最多 15 个正则实体，若实体对齐不佳，S4 聚类效果会随之下降。
+- **S5 仅无状态单轮质询**：复杂分歧可能一轮反驳不够，多轮会显著放大上下文与成本，当前有意克制在单轮。
+- **硬阈值熔断粒度与成本字段**：1M 硬阈值属于检查点式熔断，不强行中断飞行中的单次请求，极端并发下总 Token 可能略超 1M；`review_task.cost_yuan` 建表字段暂未映射计算人民币金额，当前统一按 Token 维度计量。
+- **单机运行与复用粒度**：任务在单机 JVM 内并发执行，无分布式调度队列；幂等复用为任务级文档哈希复用，无片段级 LLM 缓存。
+- **评测集规模与方式**：Golden Dataset 内置 3 份用例、采用关键词命中规则，且 `HttpReviewBoardEvalRunner` 固定跑 `DOC_ONLY` 模式，定位为轻量回归基线。
+- **沙箱边界**：沙箱仅提供路径规范化、`toRealPath()` 防逃逸与敏感文件黑名单防护，不做代码执行隔离。
