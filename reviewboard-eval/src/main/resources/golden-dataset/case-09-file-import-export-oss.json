@@ -1,0 +1,63 @@
+{
+  "caseId": "CASE_09",
+  "title": "企业级文件异步导入导出与对象存储中台",
+  "docName": "case-09-file-import-export-oss.md",
+  "markdownContent": "# 企业文件导入导出与对象存储中台方案\n\n## 1. 文件上传安全与响应目标\n业务要求 500MB 业务附件上传接口必须在 2 秒内返回成功以保障前端极速体验；同时安全团队要求上传接口在 HTTP 同步返回前，必须对文件全量解压并在主线程同步完成病毒查杀、OCR 敏感图片识别与全文合规审计，严禁先上传后异步扫描。\n\n## 2. 文件下载与对象存储权限\n本地临时文件下载接口 `GET /api/files/download?fileName=report.xlsx` 直接将 `fileName` 拼接到 `/data/exports/` 后读取返回，未拦截 `../` 路径穿越字符；同时所有导出后的财务与人事报表均上传至对象存储（OSS/S3）的 `public-read` 公共读 Bucket，并向前端返回永久有效的裸 URL，且 Bucket 未配置生命周期自动过期清理规则。\n\n## 3. Excel 批量解析与资源隔离\n导入导出接口运行在核心业务服务进程内，直接使用 Apache POI `XSSFWorkbook` 将 50 万行 Excel 一次性加载到 JVM 堆内存解析，且未限制单个租户并发导出任务数与任务队列长度，大任务高峰期会直接与在线交易争抢 CPU 与内存。\n\n## 4. 测试验收\n仅用 50 行标准样例 Excel 测通上传下载，未覆盖 50 万行超大文件内存压测、ZIP 炸弹/畸形公式注入（CSV Injection）及路径穿越安全回归测试。",
+  "expectedDefects": [
+    {
+      "defectId": "DEF_09_01",
+      "category": "SECURITY",
+      "severity": "BLOCKER",
+      "description": "下载接口直接拼接 fileName 参数未拦截 ../ 字符，存在路径遍历（任意文件读取）漏洞",
+      "matchKeywords": ["路径遍历", "路径穿越", "../", "任意文件", "fileName"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_09_02",
+      "category": "SECURITY",
+      "severity": "BLOCKER",
+      "description": "财务与人事报表存于 public-read 公共读 Bucket 且返回永久 URL，应改为私有读写配合短期预签名 URL",
+      "matchKeywords": ["public-read", "公共读", "预签名", "Bucket", "私有"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_09_03",
+      "category": "PERF",
+      "severity": "BLOCKER",
+      "description": "使用 XSSFWorkbook 全量加载 50 万行 Excel 至 JVM 内存极易引发 FullGC 与 OOM，应改用流式解析（EasyExcel/SXSSF）",
+      "matchKeywords": ["XSSFWorkbook", "OOM", "流式", "内存", "EasyExcel"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_09_04",
+      "category": "ARCH",
+      "severity": "BLOCKER",
+      "description": "重型导入导出与在线核心业务混部且无租户并发限额与独立 Worker 隔离，易拖垮主服务",
+      "matchKeywords": ["隔离", "混部", "并发", "Worker", "队列"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_09_05",
+      "category": "ARCH",
+      "severity": "SUGGESTION",
+      "description": "对象存储未配置生命周期策略自动清理临时导出文件，长期积累导致存储成本失控与合规残留风险",
+      "matchKeywords": ["生命周期", "过期", "清理", "残留", "TTL"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_09_06",
+      "category": "TEST",
+      "severity": "SUGGESTION",
+      "description": "缺少超大文件 OOM 压测、ZIP 炸弹/公式注入及路径遍历安全测试用例",
+      "matchKeywords": ["超大文件", "炸弹", "公式注入", "安全测试", "压测"],
+      "minKeywordHits": 2
+    }
+  ],
+  "expectedConflicts": [
+    {
+      "conflictId": "CONF_09",
+      "description": "500MB 大文件上传 2 秒内返回极速体验 vs HTTP 同步返回前完成全量解压、病毒查杀、OCR 识别与合规审计",
+      "matchKeywords": ["500MB", "2 秒", "同步", "病毒", "OCR", "异步"]
+    }
+  ]
+}

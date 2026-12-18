@@ -18,7 +18,14 @@ public class GoldenDatasetLoader {
     private static final List<String> BUNDLED_RESOURCES = List.of(
             "golden-dataset/case-01-high-concurrency-booking.json",
             "golden-dataset/case-02-payment-billing-reconcile.json",
-            "golden-dataset/case-03-rbac-permission-refactor.json"
+            "golden-dataset/case-03-rbac-permission-refactor.json",
+            "golden-dataset/case-04-flash-sale-coupon.json",
+            "golden-dataset/case-05-open-platform-webhook-gateway.json",
+            "golden-dataset/case-06-cdc-kafka-es-pipeline.json",
+            "golden-dataset/case-07-sharding-online-migration.json",
+            "golden-dataset/case-08-im-group-chat-push.json",
+            "golden-dataset/case-09-file-import-export-oss.json",
+            "golden-dataset/case-10-enterprise-rag-agent-platform.json"
     );
 
     private final ObjectMapper objectMapper;

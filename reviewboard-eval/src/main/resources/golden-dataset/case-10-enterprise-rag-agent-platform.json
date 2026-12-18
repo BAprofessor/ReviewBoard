@@ -1,0 +1,63 @@
+{
+  "caseId": "CASE_10",
+  "title": "企业私有知识库 RAG 问答与 Agent 工具调用平台",
+  "docName": "case-10-enterprise-rag-agent-platform.md",
+  "markdownContent": "# 企业私有知识库 RAG 问答与 Agent 工具平台方案\n\n## 1. 检索重排与响应延迟目标\n产品要求企业智能助手首字输出延迟（TTFT）稳定低于 1.5 秒以保证对话流畅；但质量与合规团队同时要求每次提问必须串行召回 Top-100 片段后经大模型全量 Rerank 重排，并在回答生成完整后经第二个独立合规大模型全文二次审校通过后，才能开始向前端输出第一个字（禁止流式边审边发）。\n\n## 2. 向量检索权限与 Prompt 安全\n全公司所有部门（含 HR 薪酬、财务审计、公开 Wiki）的文档切片统一写入同一向量库集合 `corp_kb_chunks`，检索时仅按向量余弦相似度取 Top-K，未在元数据过滤条件中绑定提问者的 `dept_id` 与文档 ACL 权限标签。同时将用户输入与召回的外部网页片段直接拼接进 System Prompt，未做指令与数据边界隔离或 Prompt 注入检测。\n\n## 3. Agent 工具执行与链路稳定性\nAgent 开放了 `execute_sql` 与 `shell_exec` 两个内置工具，直接将大模型生成的原始 SQL 与 Shell 命令交给数据库高权限账号和宿主机 `Runtime.exec()` 执行，未做只读限制、白名单校验或容器沙箱隔离。此外，后端在 Web 请求线程内同步串行调用 Embedding、向量检索与 LLM 接口，未配置单步超时、Token 预算熔断及热点问答语义缓存。\n\n## 4. 测试与评估\n上线前仅由产品经理人工试问 10 个常规问题看答复通顺即可，未建立跨部门越权召回测试、Prompt 注入对抗用例以及幻觉率/引用准确率自动化评估集。",
+  "expectedDefects": [
+    {
+      "defectId": "DEF_10_01",
+      "category": "SECURITY",
+      "severity": "BLOCKER",
+      "description": "向量检索未按用户部门/ACL 权限元数据过滤，普通员工可通过 RAG 越权召回 HR 薪酬与财务机密文档",
+      "matchKeywords": ["ACL", "权限", "越权", "元数据", "过滤"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_10_02",
+      "category": "SECURITY",
+      "severity": "BLOCKER",
+      "description": "将用户输入与外部不可信片段直接拼入 System Prompt 且缺少 Prompt 注入防护与指令边界隔离",
+      "matchKeywords": ["Prompt 注入", "注入", "System Prompt", "隔离", "边界"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_10_03",
+      "category": "SECURITY",
+      "severity": "BLOCKER",
+      "description": "Agent 直接用高权限账号执行模型生成的 SQL 与宿主机 Shell 命令，缺少只读权限、白名单及沙箱隔离",
+      "matchKeywords": ["沙箱", "execute_sql", "shell_exec", "白名单", "高权限"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_10_04",
+      "category": "PERF",
+      "severity": "BLOCKER",
+      "description": "在 Web 请求线程同步串行调用 Embedding/向量库/LLM 且未配置热点问答语义缓存，高峰期易耗尽线程池",
+      "matchKeywords": ["线程", "同步串行", "语义缓存", "缓存", "阻塞"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_10_05",
+      "category": "ARCH",
+      "severity": "BLOCKER",
+      "description": "缺少单步调用超时、Token 预算硬熔断与上游模型不可用时的降级兜底机制",
+      "matchKeywords": ["超时", "Token", "预算", "熔断", "降级"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_10_06",
+      "category": "TEST",
+      "severity": "SUGGESTION",
+      "description": "缺少跨部门越权召回测试、Prompt 注入对抗测试集与幻觉率/引用准确率自动化评估基线",
+      "matchKeywords": ["对抗", "幻觉", "越权", "评估", "测试"],
+      "minKeywordHits": 2
+    }
+  ],
+  "expectedConflicts": [
+    {
+      "conflictId": "CONF_10",
+      "description": "首字输出延迟（TTFT）低于 1.5 秒的流畅交互要求 vs 串行 Top-100 全量重排并在全文生成且经第二模型完整审校后才输出首字",
+      "matchKeywords": ["TTFT", "1.5 秒", "首字", "二次审校", "流式", "Rerank"]
+    }
+  ]
+}

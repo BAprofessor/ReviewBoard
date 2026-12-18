@@ -1,0 +1,63 @@
+{
+  "caseId": "CASE_05",
+  "title": "开放平台 Webhook 回调与第三方集成网关",
+  "docName": "case-05-open-platform-webhook-gateway.md",
+  "markdownContent": "# 开放平台 Webhook 回调网关技术方案\n\n## 1. 回调注册与透传性能\n开发者可在控制台任意填写回调地址 `callbackUrl`（支持 HTTP/HTTPS 与自定义端口），系统直接向该 URL 发起 `POST` 推送，未对目标域名解析后的 IP 段做内网地址（如 `127.0.0.1`、`169.254.169.254`、`10.0.0.0/8`）拦截。业务要求事件到达后 50ms 内完成万级并发透传，但安全合规要求每条回调必须在主请求链路内同步完成 DLP 敏感内容深度扫描、落盘审计及三次握手证书吊销在线校验。\n\n## 2. 签名认证与日志记录\n向租户推送 Webhook 时仅在 Header 附带静态 `X-App-Id`，不附带基于密钥的 HMAC 签名与请求时间戳。为便于排查联调问题，网关拦截器将完整请求头（含 `Authorization` Bearer Token 与 `client_secret`）以 `INFO` 级别明文打印到集中式日志平台。\n\n## 3. 下游调用与重试机制\nWebhook 发送器直接使用主业务共用的 Tomcat 线程同步发起外部 HTTP 调用，未设置连接/读取超时时间，也未引入按租户隔离的熔断器与异步重试队列；若单个外部客户接口挂起，将持续占用工作线程。\n\n## 4. 测试计划\n仅在测试环境用本地 Mock 接收端验证一次 200 OK 推送成功，未覆盖下游超时雪崩、重复推送幂等以及畸形/内网 URL 安全测试用例。",
+  "expectedDefects": [
+    {
+      "defectId": "DEF_05_01",
+      "category": "SECURITY",
+      "severity": "BLOCKER",
+      "description": "未校验回调 URL 解析后的内网 IP，存在严重 SSRF（服务端请求伪造）攻击风险",
+      "matchKeywords": ["SSRF", "内网", "169.254", "callbackUrl", "伪造"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_05_02",
+      "category": "SECURITY",
+      "severity": "BLOCKER",
+      "description": "Webhook 推送缺少 HMAC 签名与时间戳防重放校验",
+      "matchKeywords": ["HMAC", "签名", "重放", "时间戳", "伪造"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_05_03",
+      "category": "SECURITY",
+      "severity": "BLOCKER",
+      "description": "日志明文输出 Authorization Token 与 client_secret 凭证信息",
+      "matchKeywords": ["日志", "明文", "client_secret", "Authorization", "脱敏"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_05_04",
+      "category": "PERF",
+      "severity": "BLOCKER",
+      "description": "在主业务线程同步调用外部回调且无超时与熔断隔离，单个慢下游可拖垮整个网关线程池",
+      "matchKeywords": ["超时", "熔断", "线程池", "雪崩", "隔离"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_05_05",
+      "category": "ARCH",
+      "severity": "BLOCKER",
+      "description": "缺少异步队列解耦与指数退避重试/死信队列机制，回调失败后事件直接丢失",
+      "matchKeywords": ["异步", "重试", "死信", "退避", "队列"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_05_06",
+      "category": "TEST",
+      "severity": "SUGGESTION",
+      "description": "缺少下游超时雪崩演练、重复推送幂等及 SSRF 畸形地址安全测试用例",
+      "matchKeywords": ["超时", "幂等", "安全测试", "用例", "雪崩"],
+      "minKeywordHits": 2
+    }
+  ],
+  "expectedConflicts": [
+    {
+      "conflictId": "CONF_05",
+      "description": "50ms 万级并发极速透传目标 vs 主链路同步执行 DLP 深度扫描、落盘审计及在线证书吊销校验",
+      "matchKeywords": ["50ms", "透传", "同步", "DLP", "扫描", "审计"]
+    }
+  ]
+}

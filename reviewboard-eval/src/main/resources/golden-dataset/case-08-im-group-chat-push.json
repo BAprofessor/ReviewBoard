@@ -1,0 +1,63 @@
+{
+  "caseId": "CASE_08",
+  "title": "IM 即时通讯万人群聊与离线消息推送系统",
+  "docName": "case-08-im-group-chat-push.md",
+  "markdownContent": "# IM 万人群聊与离线推送技术方案\n\n## 1. 群消息扩散模式与存储权衡\n为严格控制消息存储成本，方案要求所有群聊（包括 20,000 人超大直播群）均采用纯读扩散模式，群消息只存一份，客户端仅在主动打开聊天窗口时轮询拉取；同时产品需求又要求超大群内每条新消息发出后 500ms 内实时更新全员 20,000 名成员会话列表的精确未读红点数并下发推送，且对每个在线成员同步逐条执行写扩散投递至个人收件箱表。\n\n## 2. 长连接网关与会话路由\nWebSocket 网关服务部署 8 个无状态节点，但节点直接用本机 JVM 内存 `Map<Long, Session>` 保存当前在线用户连接，未将 `userId -> gatewayNode` 路由映射注册到 Redis 或注册中心；当消息落到非连接所在节点时直接判定用户离线并转推 APNs/FCM。\n\n## 3. 连接鉴权与历史消息拉取\nWebSocket 握手地址 `wss://im.example.com/ws?userId=10086` 直接凭 URL 参数 `userId` 建立连接，未校验服务端签发的短期 Token；历史消息拉取接口 `GET /api/im/groups/{groupId}/messages` 仅校验登录态，未校验当前用户是否属于该群成员（包括已被移出群聊的用户）。\n\n## 4. 消息可靠投递与测试计划\n群消息未分配单调递增的群级 `seqId` 序号，也未设计客户端 ACK 确认与断网重连补洞机制。测试仅覆盖 2 人局域网正常互发，未覆盖弱网丢包乱序、重连去重以及万人大群并发发言风暴压测。",
+  "expectedDefects": [
+    {
+      "defectId": "DEF_08_01",
+      "category": "SECURITY",
+      "severity": "BLOCKER",
+      "description": "WebSocket 握手仅凭明文 userId 参数未校验 Token，任意用户可冒充他人建立长连接窃听消息",
+      "matchKeywords": ["WebSocket", "Token", "冒充", "握手", "鉴权"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_08_02",
+      "category": "SECURITY",
+      "severity": "BLOCKER",
+      "description": "历史群消息接口未校验群成员资格（含退群/被踢校验），存在越权窥探他人群聊记录漏洞",
+      "matchKeywords": ["群成员", "越权", "groupId", "历史消息", "移出"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_08_03",
+      "category": "ARCH",
+      "severity": "BLOCKER",
+      "description": "多实例网关仅在单机内存维护在线 Session 缺少集中式路由表，跨节点消息无法路由而被误判离线",
+      "matchKeywords": ["路由", "单机", "内存", "多实例", "跨节点"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_08_04",
+      "category": "PERF",
+      "severity": "BLOCKER",
+      "description": "20,000 人大群对每条消息同步写扩散至个人收件箱表会引发严重写放大与数据库/连接风暴",
+      "matchKeywords": ["写扩散", "20,000", "风暴", "写放大", "收件箱"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_08_05",
+      "category": "ARCH",
+      "severity": "BLOCKER",
+      "description": "缺少群级单调 seqId 序号、ACK 机制与断网补洞协议，弱网下必然出现消息丢失、乱序或重复",
+      "matchKeywords": ["seqId", "ACK", "乱序", "补洞", "去重"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_08_06",
+      "category": "TEST",
+      "severity": "SUGGESTION",
+      "description": "缺少弱网重连去重、消息乱序以及万人大群并发发言风暴压测用例",
+      "matchKeywords": ["弱网", "压测", "乱序", "万人", "重连"],
+      "minKeywordHits": 2
+    }
+  ],
+  "expectedConflicts": [
+    {
+      "conflictId": "CONF_08",
+      "description": "纯读扩散省存储且打开窗口才拉取 vs 20,000 人大群 500ms 内全员实时更新精确未读红点并写扩散至个人收件箱",
+      "matchKeywords": ["读扩散", "写扩散", "未读", "500ms", "存储"]
+    }
+  ]
+}

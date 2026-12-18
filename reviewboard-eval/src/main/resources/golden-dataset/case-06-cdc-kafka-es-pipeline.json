@@ -1,0 +1,63 @@
+{
+  "caseId": "CASE_06",
+  "title": "业务变更实时同步链路（CDC -> Kafka -> Elasticsearch）",
+  "docName": "case-06-cdc-kafka-es-pipeline.md",
+  "markdownContent": "# 业务数据实时同步至 Elasticsearch 技术方案\n\n## 1. 消息分区与有序性设计\n通过 Debezium 采集核心库 Binlog 写入 Kafka Topic `biz_cdc_events`。为保证全库所有表的变更事件在下游绝对按全局时间线严格有序消费，方案将 Topic 固定设置为 1 个 Partition；但同时业务要求链路需支持百万级 TPS 写入且能通过增加消费者节点线性水平扩容。\n\n## 2. 消费者提交与异常处理\n同步服务开启 Kafka `enable.auto.commit=true` 每 5 秒自动提交 Offset，拉取消息后投入异步线程池写入 ES；遇到字段类型解析失败的异常消息（毒丸消息）时直接抛出异常并无限阻塞当前分区重试，未设计死信 Topic 与人工告警。\n\n## 3. Elasticsearch 索引与安全配置\nES 索引 `biz_search_idx` 开启默认动态 Mapping，直接将包含动态扩展 JSON Map 的业务对象拍平写入，且搜索接口直接使用 `from + size` 支持用户翻看第 50,000 条之后的记录。此外，Binlog 同步未过滤身份证号与银行卡号字段，且内网 ES 集群未开启 HTTPS 与基础认证（任何人可直连 9200 端口查询与删索引）。\n\n## 4. 测试与验收\n上线前仅验证少量测试数据能从 MySQL 同步到 ES，未制定消费堆积背压测试、毒丸消息容错测试以及 MySQL 与 ES 最终一致性对账校验。",
+  "expectedDefects": [
+    {
+      "defectId": "DEF_06_01",
+      "category": "SECURITY",
+      "severity": "BLOCKER",
+      "description": "同步链路未脱敏身份证号/银行卡号等 PII，且 ES 集群 9200 端口未开启鉴权与 TLS 加密",
+      "matchKeywords": ["鉴权", "9200", "身份证", "脱敏", "HTTPS"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_06_02",
+      "category": "ARCH",
+      "severity": "BLOCKER",
+      "description": "开启 enable.auto.commit 并异步写入导致消息未落盘即提交 Offset，宕机时必然丢数据",
+      "matchKeywords": ["auto.commit", "Offset", "丢数据", "丢失", "手动提交"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_06_03",
+      "category": "ARCH",
+      "severity": "BLOCKER",
+      "description": "毒丸消息无限重试阻塞消费且缺少死信队列（DLQ）与跳过隔离机制",
+      "matchKeywords": ["毒丸", "死信", "DLQ", "阻塞", "重试"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_06_04",
+      "category": "PERF",
+      "severity": "BLOCKER",
+      "description": "动态 Mapping 写入任意扩展 JSON 易引发字段爆炸（Mapping Explosion），拖垮 ES 集群元数据",
+      "matchKeywords": ["Mapping", "字段爆炸", "动态", "元数据", "flattened"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_06_05",
+      "category": "PERF",
+      "severity": "BLOCKER",
+      "description": "ES 使用 from + size 深度翻页超过 50,000 条会触发协调节点内存飙升与 max_result_window 限制",
+      "matchKeywords": ["from", "深分页", "深度翻页", "search_after", "50,000"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_06_06",
+      "category": "TEST",
+      "severity": "SUGGESTION",
+      "description": "缺少消费堆积背压测试、异常毒丸容错测试以及源库与 ES 的一致性对账验证",
+      "matchKeywords": ["背压", "对账", "一致性", "压测", "测试"],
+      "minKeywordHits": 2
+    }
+  ],
+  "expectedConflicts": [
+    {
+      "conflictId": "CONF_06",
+      "description": "Kafka 单 Partition 保证全局绝对有序 vs 百万级 TPS 吞吐与多消费者水平线性扩容要求",
+      "matchKeywords": ["Partition", "单分区", "有序", "百万", "扩容", "吞吐"]
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "caseId": "CASE_07",
+  "title": "核心订单表不停机分库分表双写迁移方案",
+  "docName": "case-07-sharding-online-migration.md",
+  "markdownContent": "# 核心订单表在线分库分表双写迁移方案\n\n## 1. 分片策略与查询适配\n将单表 5 亿行的 `t_order` 拆分为 16 库 × 16 表，选取 `merchant_id` 作为唯一分片键（注：头部 3 家大商户贡献了 75% 的订单量）。拆表后，C 端“我的订单”按 `user_id` 查询、运营后台按 `order_status` 分页统计及跨 `t_order` 与 `t_order_item` 的 `JOIN` 报表继续直接路由到分片中间件广播执行。\n\n## 2. 切换一致性与可用性要求\n为保证割接瞬间零数据差异，迁移规范要求切换前必须全量停写核心交易库 30 分钟以执行全库 CRC32 比对；但业务 SLA 同时明确规定核心交易下单全年 7×24 小时零中断，严禁任何分钟级停写窗口。\n\n## 3. 切流步骤与对账接口\n历史存量迁移完成后，直接将 100% 读写流量一次性从旧库切至新分片库，并立即下线旧库双写同步任务，未设计按比例灰度切读与反向回流回滚机制。为方便研发核对，临时暴露内部接口 `GET /internal/migration/export-diff?table=t_order`，接口直接导出差异订单全量明文数据且未接内网鉴权或 IP 白名单。\n\n## 4. 测试验证\n仅在测试环境用 1 万条模拟数据跑通一次正向迁移脚本，未验证双写期间主从延迟、切流中途异常回滚及大商户热点倾斜下的 SQL 耗时。",
+  "expectedDefects": [
+    {
+      "defectId": "DEF_07_01",
+      "category": "PERF",
+      "severity": "BLOCKER",
+      "description": "使用高度倾斜的 merchant_id 作为分片键会导致头部大商户所在分片成为严重数据与流量热点",
+      "matchKeywords": ["merchant_id", "热点", "倾斜", "分片键", "75%"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_07_02",
+      "category": "PERF",
+      "severity": "BLOCKER",
+      "description": "非分片键（user_id/status）广播查询与跨分片 JOIN 会引发全分片扫描与中间件内存归并瓶颈",
+      "matchKeywords": ["广播", "跨分片", "JOIN", "归并", "user_id"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_07_03",
+      "category": "ARCH",
+      "severity": "BLOCKER",
+      "description": "一次性 100% 切流并立刻停掉反向同步，缺少灰度切读与可回退至旧库的反向双写回滚方案",
+      "matchKeywords": ["灰度", "回滚", "反向", "一次性", "切流"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_07_04",
+      "category": "SECURITY",
+      "severity": "BLOCKER",
+      "description": "临时对账导出接口未设鉴权与白名单，可直接泄露全量明文订单数据",
+      "matchKeywords": ["export-diff", "鉴权", "白名单", "泄露", "明文"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_07_05",
+      "category": "TEST",
+      "severity": "SUGGESTION",
+      "description": "测试样本量过小且缺少双写延迟、切流中断回滚演练与热点压测验证",
+      "matchKeywords": ["回滚", "演练", "倾斜", "压测", "1 万"],
+      "minKeywordHits": 2
+    }
+  ],
+  "expectedConflicts": [
+    {
+      "conflictId": "CONF_07",
+      "description": "切换前停写 30 分钟做全库零差异比对 vs 核心交易 7x24 小时零中断 SLA 严禁停写",
+      "matchKeywords": ["停写", "30 分钟", "7×24", "7x24", "零中断", "SLA"]
+    }
+  ]
+}

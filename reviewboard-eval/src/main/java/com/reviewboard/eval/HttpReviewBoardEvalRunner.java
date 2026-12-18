@@ -24,7 +24,7 @@ import java.util.List;
 
 /**
  * 独立 HTTP 基准评测运行器：针对运行中的 reviewboard-app 批量提交 Golden Dataset 并生成量化评测报告。
- * 用法：--base-url=http://localhost:8083 [--dataset=./my-cases] [--out=eval-report.md] [--force=true]
+ * 用法：--base-url=http://localhost:8083 [--dataset=./my-cases] [--out=eval-report.md] [--force=true] [--limit=3]
  */
 public class HttpReviewBoardEvalRunner {
 
@@ -49,9 +49,10 @@ public class HttpReviewBoardEvalRunner {
         String datasetDir = parseArg(args, "dataset", null);
         String outPath = parseArg(args, "out", null);
         boolean force = Boolean.parseBoolean(parseArg(args, "force", "true"));
+        Integer limit = parsePositiveInt(parseArg(args, "limit", null));
 
         HttpReviewBoardEvalRunner runner = new HttpReviewBoardEvalRunner();
-        String report = runner.run(baseUrl, datasetDir, force);
+        String report = runner.run(baseUrl, datasetDir, force, limit);
         if (outPath != null && !outPath.isBlank()) {
             Path target = Path.of(outPath).toAbsolutePath().normalize();
             if (target.getParent() != null) {
@@ -65,9 +66,16 @@ public class HttpReviewBoardEvalRunner {
     }
 
     public String run(String baseUrl, String datasetDir, boolean force) throws IOException, InterruptedException {
-        List<GoldenCase> cases = (datasetDir != null && !datasetDir.isBlank())
+        return run(baseUrl, datasetDir, force, null);
+    }
+
+    public String run(String baseUrl, String datasetDir, boolean force, Integer limit) throws IOException, InterruptedException {
+        List<GoldenCase> loaded = (datasetDir != null && !datasetDir.isBlank())
                 ? datasetLoader.loadFromDirectory(Path.of(datasetDir))
                 : datasetLoader.loadFromClasspath();
+        List<GoldenCase> cases = (limit != null && limit > 0 && limit < loaded.size())
+                ? loaded.subList(0, limit)
+                : loaded;
 
         List<EvalCaseOutcome> outcomes = new ArrayList<>(cases.size());
         for (GoldenCase goldenCase : cases) {
@@ -136,5 +144,16 @@ public class HttpReviewBoardEvalRunner {
             }
         }
         return defaultVal;
+    }
+
+    private static Integer parsePositiveInt(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        int parsed = Integer.parseInt(raw.trim());
+        if (parsed <= 0) {
+            throw new IllegalArgumentException("--limit 必须为正整数，当前值: " + raw);
+        }
+        return parsed;
     }
 }

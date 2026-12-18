@@ -1,0 +1,55 @@
+{
+  "caseId": "CASE_04",
+  "title": "电商大促秒杀与优惠券叠加核销系统",
+  "docName": "case-04-flash-sale-coupon.md",
+  "markdownContent": "# 电商大促秒杀与优惠券叠加核销方案\n\n## 1. 库存扣减与吞吐目标\n大促秒杀场景要求单商品峰值承接 50,000 QPS 且接口 P99 延迟低于 30ms；同时财务规范要求所有秒杀扣减必须直接在 MySQL 主库通过 `SELECT ... FOR UPDATE` 行级悲观锁同步扣减并实时落单，严禁任何异步预扣或延迟扣减，以确保库存零超卖。\n\n## 2. 优惠券核销与防刷设计\n下单接口 `POST /api/seckill/order` 接收客户端传入的 `couponIds` 与前端计算好的 `payableAmount` 直接入账；优惠券核销先 `SELECT status FROM user_coupon WHERE id = ?` 判断为 `UNUSED` 后，在应用层间隔执行 `UPDATE user_coupon SET status = 'USED'`，未做状态机 CAS 原子更新。接口未接入用户维度限流、人机验证码或黑名单风控。\n\n## 3. 热点缓存架构\n爆款秒杀商品的详情与活动配置统一存放在 Redis Cluster 单个固定 Key `seckill:hot:config` 中，所有流量均路由到同一主分片读取，未配置本地多级缓存或分片副本拆分。\n\n## 4. 测试与演练\n上线前仅用单线程脚本验证下单正常链路，未安排 5 万 QPS 全链路压测、优惠券并发重复领取/核销测试及限流降级回滚演练。",
+  "expectedDefects": [
+    {
+      "defectId": "DEF_04_01",
+      "category": "SECURITY",
+      "severity": "BLOCKER",
+      "description": "直接信任客户端传入的 payableAmount 应付金额，存在篡改支付金额（零元购/负金额）漏洞",
+      "matchKeywords": ["payableAmount", "篡改", "前端计算", "金额", "后端重算"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_04_02",
+      "category": "SECURITY",
+      "severity": "BLOCKER",
+      "description": "秒杀接口缺少限流、人机校验与黑产防刷风控机制",
+      "matchKeywords": ["防刷", "限流", "验证码", "风控", "黄牛"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_04_03",
+      "category": "ARCH",
+      "severity": "BLOCKER",
+      "description": "优惠券先查后改缺少基于条件的 CAS 原子更新，并发请求会导致同一张券被重复核销",
+      "matchKeywords": ["优惠券", "CAS", "原子", "重复核销", "先查后改"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_04_04",
+      "category": "PERF",
+      "severity": "BLOCKER",
+      "description": "爆款活动配置集中于单一 Redis Key 引发热 Key 倾斜，打爆单分片带宽与 CPU",
+      "matchKeywords": ["热 Key", "热Key", "分片", "seckill:hot:config", "本地缓存"],
+      "minKeywordHits": 2
+    },
+    {
+      "defectId": "DEF_04_05",
+      "category": "TEST",
+      "severity": "SUGGESTION",
+      "description": "缺少高并发压测、优惠券并发核销边界用例及降级回滚演练",
+      "matchKeywords": ["压测", "回滚", "演练", "并发", "回归"],
+      "minKeywordHits": 2
+    }
+  ],
+  "expectedConflicts": [
+    {
+      "conflictId": "CONF_04",
+      "description": "MySQL 单行悲观锁同步强一致零超卖 vs 50,000 QPS 且 P99 < 30ms 的高吞吐低延迟目标",
+      "matchKeywords": ["FOR UPDATE", "悲观锁", "50,000", "QPS", "吞吐", "延迟"]
+    }
+  ]
+}

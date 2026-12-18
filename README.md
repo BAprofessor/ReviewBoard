@@ -160,9 +160,10 @@ mvn clean test          # 19 个单元测试类，纯离线，不起 MySQL、不
 ```bash
 mvn -pl reviewboard-eval exec:java -Dexec.mainClass=com.reviewboard.eval.HttpReviewBoardEvalRunner \
   "-Dexec.args=--base-url=http://localhost:8083 --out=eval-report.md"
+# 如需快速冒烟，可加 --limit=3 只跑前 3 份用例
 ```
 
-内置 3 份用例（高并发预订、支付对账、RBAC 重构），输出 Recall、Precision、幻觉率（含 S3 丢弃项）与冲突检出率。**注意**：样本量只有 3 份，指标用于回归对比（改一版比上一版好/差），不适合当作绝对能力宣称。
+内置 10 份用例（覆盖高并发预订、支付对账、RBAC 重构、电商秒杀核销、开放平台 Webhook 网关、CDC-Kafka-ES 实时同步、分库分表双写迁移、IM 万人群聊、文件导入导出与 OSS、企业 RAG/Agent 平台），输出 Recall、Precision、幻觉率（含 S3 丢弃项）与冲突检出率。**注意**：样本量仍属轻量回归基线，指标用于版本间回归对比（改一版比上一版好/差），不适合当作绝对能力宣称。
 
 ## 11. 已知边界
 
@@ -171,5 +172,5 @@ mvn -pl reviewboard-eval exec:java -Dexec.mainClass=com.reviewboard.eval.HttpRev
 - **S5 仅无状态单轮质询**：复杂分歧可能一轮反驳不够，多轮会显著放大上下文与成本，当前有意克制在单轮。
 - **硬阈值熔断粒度与成本字段**：1M 硬阈值属于检查点式熔断，不强行中断飞行中的单次请求，极端并发下总 Token 可能略超 1M；`review_task.cost_yuan` 建表字段暂未映射计算人民币金额，当前统一按 Token 维度计量。
 - **单机运行与复用粒度**：任务在单机 JVM 内并发执行，无分布式调度队列；幂等复用为任务级文档哈希复用，无片段级 LLM 缓存。
-- **评测集规模与方式**：Golden Dataset 内置 3 份用例、采用关键词命中规则，且 `HttpReviewBoardEvalRunner` 固定跑 `DOC_ONLY` 模式，定位为轻量回归基线。
+- **评测集规模与方式**：Golden Dataset 内置 10 份用例（支持 `--limit=N` 抽样跑）、采用关键词命中规则，且 `HttpReviewBoardEvalRunner` 固定跑 `DOC_ONLY` 模式，定位为轻量回归基线。
 - **沙箱边界**：沙箱仅提供路径规范化、`toRealPath()` 防逃逸与敏感文件黑名单防护，不做代码执行隔离。
