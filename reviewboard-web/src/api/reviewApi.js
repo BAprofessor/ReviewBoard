@@ -1,3 +1,5 @@
+const JSON_HEADERS = { "Content-Type": "application/json; charset=utf-8" };
+
 async function apiRequest(url, options) {
   const resp = await fetch(url, options);
   if (!resp.ok) {
@@ -5,72 +7,25 @@ async function apiRequest(url, options) {
     let msg = text || resp.statusText;
     try {
       const parsed = JSON.parse(text);
-      if (parsed && (parsed.message || parsed.error)) {
-        msg = parsed.message || parsed.error;
-      }
-    } catch (_) {
-      // keep raw text
-    }
+      if (parsed?.message || parsed?.error) msg = parsed.message || parsed.error;
+    } catch (_) {}
     throw new Error(`HTTP ${resp.status}: ${msg}`);
   }
-  const ct = resp.headers.get("content-type") || "";
-  return ct.includes("application/json") ? resp.json() : resp.text();
+  return (resp.headers.get("content-type") || "").includes("application/json") ? resp.json() : resp.text();
 }
 
-export function fetchHealth() {
-  return apiRequest("/api/v1/health");
-}
+const jsonReq = (url, method, body) =>
+  apiRequest(url, { method, headers: JSON_HEADERS, body: JSON.stringify(body) });
 
-export function fetchTasks(limit = 50) {
-  return apiRequest(`/api/v1/reviews?limit=${limit}`);
-}
-
-export function submitReviewAsync(payload) {
-  return apiRequest("/api/v1/reviews/async", {
-    method: "POST",
-    headers: { "Content-Type": "application/json; charset=utf-8" },
-    body: JSON.stringify(payload)
-  });
-}
-
-export function cancelReview(taskId) {
-  return apiRequest(`/api/v1/reviews/${taskId}/cancel`, {
-    method: "POST"
-  });
-}
-
-export function batchDeleteReviews(taskIds) {
-  return apiRequest("/api/v1/reviews", {
-    method: "DELETE",
-    headers: { "Content-Type": "application/json; charset=utf-8" },
-    body: JSON.stringify({ taskIds })
-  });
-}
-
-export function fetchTaskDetail(taskId) {
-  return apiRequest(`/api/v1/reviews/${taskId}`);
-}
-
-export function fetchTaskChunks(taskId) {
-  return apiRequest(`/api/v1/reviews/${taskId}/chunks`);
-}
-
-export function fetchTaskFindings(taskId) {
-  return apiRequest(`/api/v1/reviews/${taskId}/findings`);
-}
-
-export function fetchTaskConflicts(taskId) {
-  return apiRequest(`/api/v1/reviews/${taskId}/conflicts`);
-}
-
-export function fetchTaskTelemetry(taskId) {
-  return apiRequest(`/api/v1/reviews/${taskId}/telemetry`);
-}
-
-export function fetchTaskReport(taskId) {
-  return apiRequest(`/api/v1/reviews/${taskId}/report`);
-}
-
-export function subscribeReviewEvents(taskId) {
-  return new EventSource(`/api/v1/reviews/${taskId}/events`);
-}
+export const fetchHealth = () => apiRequest("/api/v1/health");
+export const fetchTasks = (limit = 50) => apiRequest(`/api/v1/reviews?limit=${limit}`);
+export const submitReviewAsync = (payload) => jsonReq("/api/v1/reviews/async", "POST", payload);
+export const cancelReview = (id) => apiRequest(`/api/v1/reviews/${id}/cancel`, { method: "POST" });
+export const batchDeleteReviews = (taskIds) => jsonReq("/api/v1/reviews", "DELETE", { taskIds });
+export const fetchTaskDetail = (id) => apiRequest(`/api/v1/reviews/${id}`);
+export const fetchTaskChunks = (id) => apiRequest(`/api/v1/reviews/${id}/chunks`);
+export const fetchTaskFindings = (id) => apiRequest(`/api/v1/reviews/${id}/findings`);
+export const fetchTaskConflicts = (id) => apiRequest(`/api/v1/reviews/${id}/conflicts`);
+export const fetchTaskTelemetry = (id) => apiRequest(`/api/v1/reviews/${id}/telemetry`);
+export const fetchTaskReport = (id) => apiRequest(`/api/v1/reviews/${id}/report`);
+export const subscribeReviewEvents = (id) => new EventSource(`/api/v1/reviews/${id}/events`);

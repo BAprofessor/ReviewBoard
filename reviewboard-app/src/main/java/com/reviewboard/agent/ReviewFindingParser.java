@@ -7,79 +7,49 @@ import com.reviewboard.domain.enums.ReviewRole;
 import com.reviewboard.domain.enums.Severity;
 import com.reviewboard.domain.model.Evidence;
 import com.reviewboard.domain.model.ReviewFinding;
+import com.reviewboard.infrastructure.util.ReviewUtils;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Locale;
-import java.util.Set;
+import java.util.*;
 
-/**
- * 容错解析智能体输出的 JSON 评审发现数组，并对齐 entityId 与严重度枚举。
- */
 @Slf4j
 @Component
+@RequiredArgsConstructor
 public class ReviewFindingParser {
 
     public static final String GLOBAL_ENTITY_ID = "ENT_GLOBAL";
-
     private final ObjectMapper objectMapper;
 
-    public ReviewFindingParser(ObjectMapper objectMapper) {
-        this.objectMapper = objectMapper;
-    }
-
     public List<ReviewFinding> parse(ReviewRole role, String rawOutput, Set<String> allowedEntityIds) {
-        if (rawOutput == null || rawOutput.isBlank()) {
-            return List.of();
-        }
-        String jsonPayload = extractJsonPayload(rawOutput);
+        String jsonPayload = ReviewUtils.extractJsonPayload(rawOutput);
         if (jsonPayload == null) {
-            log.warn("角色 {} 输出中未找到有效 JSON 数组/对象", role);
+            if (rawOutput != null && !rawOutput.isBlank()) log.warn("角色 {} 输出中未找到有效 JSON 数组/对象", role);
             return List.of();
         }
-
         try {
             JsonNode root = objectMapper.readTree(jsonPayload);
             JsonNode arrayNode = root.isArray() ? root : root.get("findings");
-            if (arrayNode == null || !arrayNode.isArray()) {
-                return List.of();
-            }
+            if (arrayNode == null || !arrayNode.isArray()) return List.of();
 
-            List<RawFindingDto> dtos = objectMapper.convertValue(arrayNode, new TypeReference<>() {
-            });
+            List<RawFindingDto> dtos = objectMapper.convertValue(arrayNode, new TypeReference<>() {});
             List<ReviewFinding> findings = new ArrayList<>();
             for (RawFindingDto dto : dtos) {
-                if (dto == null || dto.claim() == null || dto.claim().isBlank()) {
-                    continue;
-                }
-                String entityId = normalizeEntityId(dto.entityId(), allowedEntityIds);
-                Severity severity = parseSeverity(dto.severity());
-                Evidence evidence = dto.evidence() == null
-                        ? null
-                        : new Evidence(
-                                dto.evidence().chunkId(),
-                                blankToNull(dto.evidence().filePath()),
-                                blankToNull(dto.evidence().quote()),
-                                null,
-                                null,
-                                null);
-                double confidence = clampConfidence(dto.confidence());
+                if (dto == null || dto.claim() == null || dto.claim().isBlank()) continue;
+                String candidateId = ReviewUtils.blankToNull(dto.entityId());
+                String entityId = (candidateId != null && allowedEntityIds != null && allowedEntityIds.contains(candidateId))
+                        ? candidateId : GLOBAL_ENTITY_ID;
+                Severity sev = parseSeverity(dto.severity());
+                Evidence evidence = dto.evidence() == null ? null : new Evidence(
+                        dto.evidence().chunkId(), ReviewUtils.blankToNull(dto.evidence().filePath()),
+                        ReviewUtils.blankToNull(dto.evidence().quote()), null, null, null);
+                double conf = (dto.confidence() == null || Double.isNaN(dto.confidence()) || Double.isInfinite(dto.confidence()))
+                        ? 0.70 : Math.max(0.0, Math.min(1.0, dto.confidence()));
 
-                findings.add(new ReviewFinding(
-                        null,
-                        role,
-                        entityId,
-                        severity,
-                        severity,
-                        dto.claim().trim(),
-                        blankToNull(dto.rationale()),
-                        blankToNull(dto.suggestion()),
-                        evidence,
-                        false,
-                        confidence,
-                        null));
+                findings.add(new ReviewFinding(null, role, entityId, sev, sev, dto.claim().trim(),
+                        ReviewUtils.blankToNull(dto.rationale()), ReviewUtils.blankToNull(dto.suggestion()),
+                        evidence, false, conf, null));
             }
             return List.copyOf(findings);
         } catch (Exception ex) {
@@ -88,75 +58,14 @@ public class ReviewFindingParser {
         }
     }
 
-    private String extractJsonPayload(String raw) {
-        String trimmed = raw.trim();
-        if (trimmed.startsWith("```")) {
-            int firstNewline = trimmed.indexOf('\n');
-            int lastFence = trimmed.lastIndexOf("```");
-            if (firstNewline > 0 && lastFence > firstNewline) {
-                trimmed = trimmed.substring(firstNewline + 1, lastFence).trim();
-            }
-        }
-        int arrStart = trimmed.indexOf('[');
-        int arrEnd = trimmed.lastIndexOf(']');
-        int objStart = trimmed.indexOf('{');
-        int objEnd = trimmed.lastIndexOf('}');
-
-        if (arrStart >= 0 && arrEnd > arrStart && (objStart < 0 || arrStart < objStart)) {
-            return trimmed.substring(arrStart, arrEnd + 1);
-        }
-        if (objStart >= 0 && objEnd > objStart) {
-            return trimmed.substring(objStart, objEnd + 1);
-        }
-        return null;
-    }
-
-    private String normalizeEntityId(String rawEntityId, Set<String> allowedEntityIds) {
-        if (rawEntityId == null || rawEntityId.isBlank()) {
-            return GLOBAL_ENTITY_ID;
-        }
-        String candidate = rawEntityId.trim();
-        if (allowedEntityIds != null && allowedEntityIds.contains(candidate)) {
-            return candidate;
-        }
-        return GLOBAL_ENTITY_ID;
-    }
-
-    private Severity parseSeverity(String rawSeverity) {
-        if (rawSeverity == null || rawSeverity.isBlank()) {
-            return Severity.SUGGESTION;
-        }
-        try {
-            return Severity.valueOf(rawSeverity.trim().toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException ex) {
-            return Severity.SUGGESTION;
-        }
-    }
-
-    private double clampConfidence(Double value) {
-        if (value == null || Double.isNaN(value) || Double.isInfinite(value)) {
-            return 0.70;
-        }
-        return Math.max(0.0, Math.min(1.0, value));
-    }
-
-    private String blankToNull(String text) {
-        if (text == null || text.isBlank()) {
-            return null;
-        }
-        return text.trim();
+    private Severity parseSeverity(String raw) {
+        if (raw == null || raw.isBlank()) return Severity.SUGGESTION;
+        try { return Severity.valueOf(raw.trim().toUpperCase(Locale.ROOT)); }
+        catch (IllegalArgumentException ex) { return Severity.SUGGESTION; }
     }
 
     private record RawFindingDto(
-            String entityId,
-            String severity,
-            String claim,
-            String rationale,
-            String suggestion,
-            RawEvidenceDto evidence,
-            Double confidence) {
-    }
-
-    private record RawEvidenceDto(Long chunkId, String filePath, String quote) {
-    }
+            String entityId, String severity, String claim, String rationale,
+            String suggestion, RawEvidenceDto evidence, Double confidence) {}
+    private record RawEvidenceDto(Long chunkId, String filePath, String quote) {}
 }

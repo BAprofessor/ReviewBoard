@@ -1,122 +1,70 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref } from "vue";
-import {
-  batchDeleteReviews,
-  cancelReview,
-  fetchHealth,
-  fetchTaskChunks,
-  fetchTaskConflicts,
-  fetchTaskDetail,
-  fetchTaskFindings,
-  fetchTaskReport,
-  fetchTaskTelemetry,
-  fetchTasks,
-  submitReviewAsync,
-  subscribeReviewEvents
-} from "./api/reviewApi";
+import * as api from "./api/reviewApi";
 import TopBar from "./components/TopBar.vue";
 import TaskSidebar from "./components/TaskSidebar.vue";
 import ReviewComposer from "./components/ReviewComposer.vue";
-import TaskDetailHeader from "./components/TaskDetailHeader.vue";
 import ProgressTheater from "./components/ProgressTheater.vue";
 import SplitReviewPane from "./components/SplitReviewPane.vue";
 import DebateArena from "./components/DebateArena.vue";
 import ReportExporter from "./components/ReportExporter.vue";
 import ObservabilityPanel from "./components/ObservabilityPanel.vue";
 import CompareModal from "./components/CompareModal.vue";
-import ConfirmDialog from "./components/ConfirmDialog.vue";
-import { isTaskActiveStatus, isTaskTerminalStatus } from "./utils/formatters";
+import { RUN_MODE_LABEL, formatTime, getStatusMeta, isTaskActiveStatus, isTaskTerminalStatus } from "./utils/formatters";
+
+const TABS = [
+  { key: "review", label: "原文对照看问题" },
+  { key: "debate", label: "意见分歧与裁决" },
+  { key: "report", label: "完整评审报告" },
+  { key: "observability", label: "关键模块与调用明细" }
+];
+const SSE_EVENTS = [
+  "STAGE_CHANGED", "ROLE_STATUS", "VERIFY_SUMMARY", "CONFLICT_SUMMARY",
+  "TASK_COMPLETED", "TASK_FAILED", "TASK_CANCELLED", "SNAPSHOT_TERMINAL"
+];
+const TERMINAL_EVENTS = new Set(["TASK_COMPLETED", "TASK_FAILED", "TASK_CANCELLED", "SNAPSHOT_TERMINAL"]);
 
 const theme = ref(localStorage.getItem("rb-theme") || "dark");
-const health = ref(null);
-const healthFailed = ref(false);
-const tasks = ref([]);
-const selectedTaskId = ref(null);
-const viewMode = ref("composer"); // 'composer' | 'detail'
-
-const detail = ref(null);
-const chunks = ref([]);
-const findings = ref([]);
-const conflicts = ref([]);
-const telemetry = ref([]);
-const reportMarkdown = ref("");
-
-const activeTab = ref("review");
-const focusedFindingId = ref(null);
-const selectedEntityFilter = ref("");
-
-const liveStage = ref(null);
-const liveMessage = ref("");
-const liveTokens = ref(0);
-const roleProgress = reactive({});
-const sseConnected = ref(false);
-
-const submitting = ref(false);
-const cancelling = ref(false);
-const deleting = ref(false);
-const compareOpen = ref(false);
-const pendingDeleteIds = ref([]);
-const toasts = ref([]);
-
-const sidebarRef = ref(null);
-const composerRef = ref(null);
-
-let sseHandle = null;
-let pollTimer = null;
-let toastSeq = 0;
+const health = ref(null), healthFailed = ref(false);
+const tasks = ref([]), selectedTaskId = ref(null), viewMode = ref("composer");
+const detail = ref(null), chunks = ref([]), findings = ref([]), conflicts = ref([]), telemetry = ref([]), reportMarkdown = ref("");
+const activeTab = ref("review"), focusedFindingId = ref(null), selectedEntityFilter = ref("");
+const liveStage = ref(null), liveMessage = ref(""), liveTokens = ref(0), roleProgress = reactive({}), sseConnected = ref(false);
+const submitting = ref(false), cancelling = ref(false), deleting = ref(false), compareOpen = ref(false);
+const pendingDeleteIds = ref([]), toasts = ref([]);
+const sidebarRef = ref(null), composerRef = ref(null);
+let sseHandle = null, pollTimer = null, toastSeq = 0;
 
 function applyTheme(next) {
   theme.value = next;
-  if (next === "light") {
-    document.documentElement.setAttribute("data-theme", "light");
-  } else {
-    document.documentElement.removeAttribute("data-theme");
-  }
+  next === "light"
+    ? document.documentElement.setAttribute("data-theme", "light")
+    : document.documentElement.removeAttribute("data-theme");
   localStorage.setItem("rb-theme", next);
-}
-
-function toggleTheme() {
-  applyTheme(theme.value === "light" ? "dark" : "light");
 }
 
 function showToast(msg) {
   const id = ++toastSeq;
   toasts.value.push({ id, msg });
-  setTimeout(() => {
-    toasts.value = toasts.value.filter((t) => t.id !== id);
-  }, 3200);
+  setTimeout(() => { toasts.value = toasts.value.filter((t) => t.id !== id); }, 3200);
 }
 
 function stopLiveStreams() {
-  if (sseHandle) {
-    sseHandle.close();
-    sseHandle = null;
-  }
-  if (pollTimer) {
-    clearInterval(pollTimer);
-    pollTimer = null;
-  }
+  sseHandle?.close(); sseHandle = null;
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
   sseConnected.value = false;
 }
 
 async function loadHealth() {
-  try {
-    health.value = await fetchHealth();
-    healthFailed.value = false;
-  } catch (_) {
-    healthFailed.value = true;
-  }
+  try { health.value = await api.fetchHealth(); healthFailed.value = false; }
+  catch (_) { healthFailed.value = true; }
 }
 
 async function loadTasks(autoSelectFirst = false) {
   try {
-    tasks.value = await fetchTasks(50);
-    if (autoSelectFirst && !selectedTaskId.value && tasks.value.length > 0) {
-      await selectTask(tasks.value[0].taskId);
-    }
-  } catch (err) {
-    showToast("加载历史任务失败: " + err.message);
-  }
+    tasks.value = await api.fetchTasks(50);
+    if (autoSelectFirst && !selectedTaskId.value && tasks.value.length) await selectTask(tasks.value[0].taskId);
+  } catch (err) { showToast("加载历史任务失败: " + err.message); }
 }
 
 function showComposerView() {
@@ -125,317 +73,194 @@ function showComposerView() {
   viewMode.value = "composer";
 }
 
-function clearRoleProgress() {
-  for (const key of Object.keys(roleProgress)) {
-    delete roleProgress[key];
-  }
-}
-
 async function refreshSelectedTaskData() {
   const taskId = selectedTaskId.value;
   if (!taskId) return;
   try {
-    const d = await fetchTaskDetail(taskId);
+    const d = await api.fetchTaskDetail(taskId);
     if (selectedTaskId.value !== taskId) return;
     detail.value = d;
     liveStage.value = d.currentStage;
     liveTokens.value = Math.max(liveTokens.value, d.totalTokens || 0);
 
-    const terminal = isTaskTerminalStatus(d.status);
     const [c, f, cf, tm] = await Promise.all([
-      fetchTaskChunks(taskId),
-      fetchTaskFindings(taskId),
-      fetchTaskConflicts(taskId),
-      fetchTaskTelemetry(taskId)
+      api.fetchTaskChunks(taskId), api.fetchTaskFindings(taskId),
+      api.fetchTaskConflicts(taskId), api.fetchTaskTelemetry(taskId)
     ]);
     if (selectedTaskId.value !== taskId) return;
-    chunks.value = c || [];
-    findings.value = f || [];
-    conflicts.value = cf || [];
-    telemetry.value = tm || [];
-
-    if (terminal && d.status !== "CANCELLED") {
-      try {
-        reportMarkdown.value = await fetchTaskReport(taskId);
-      } catch (_) {
-        reportMarkdown.value = d.reportMarkdown || "";
-      }
+    chunks.value = c || []; findings.value = f || []; conflicts.value = cf || []; telemetry.value = tm || [];
+    if (isTaskTerminalStatus(d.status) && d.status !== "CANCELLED") {
+      reportMarkdown.value = await api.fetchTaskReport(taskId).catch(() => d.reportMarkdown || "");
     } else {
       reportMarkdown.value = d.reportMarkdown || "";
     }
-  } catch (err) {
-    showToast("加载任务详情失败: " + err.message);
-  }
+  } catch (err) { showToast("加载任务详情失败: " + err.message); }
 }
 
 function startLiveTracking(taskId) {
   sseConnected.value = true;
   try {
-    const es = subscribeReviewEvents(taskId);
+    const es = api.subscribeReviewEvents(taskId);
     sseHandle = es;
-
-    const handlePayload = (raw) => {
+    const onPayload = (raw) => {
       try {
         const ev = JSON.parse(raw.data);
         if (ev.stage) liveStage.value = ev.stage;
         if (ev.message) liveMessage.value = ev.message;
-        if (typeof ev.usedTokens === "number" && ev.usedTokens > liveTokens.value) {
-          liveTokens.value = ev.usedTokens;
-        }
+        if (typeof ev.usedTokens === "number" && ev.usedTokens > liveTokens.value) liveTokens.value = ev.usedTokens;
         if (ev.eventType === "ROLE_STATUS" && ev.role) {
-          roleProgress[ev.role] = {
-            status: ev.status,
-            findingCount: ev.data?.findingCount || 0,
-            note: ev.message || ""
-          };
+          roleProgress[ev.role] = { status: ev.status, findingCount: ev.data?.findingCount || 0, note: ev.message || "" };
         }
-        if (
-          ev.eventType === "TASK_COMPLETED" ||
-          ev.eventType === "TASK_FAILED" ||
-          ev.eventType === "TASK_CANCELLED" ||
-          ev.eventType === "SNAPSHOT_TERMINAL"
-        ) {
+        if (TERMINAL_EVENTS.has(ev.eventType)) {
           stopLiveStreams();
           refreshSelectedTaskData().then(() => loadTasks(false));
         }
-      } catch (_) {
-        // ignore malformed event
-      }
+      } catch (_) {}
     };
-
-    [
-      "STAGE_CHANGED",
-      "ROLE_STATUS",
-      "VERIFY_SUMMARY",
-      "CONFLICT_SUMMARY",
-      "TASK_COMPLETED",
-      "TASK_FAILED",
-      "TASK_CANCELLED",
-      "SNAPSHOT_TERMINAL"
-    ].forEach((type) => es.addEventListener(type, handlePayload));
-  } catch (_) {
-    // fallback to polling
-  }
+    SSE_EVENTS.forEach((t) => es.addEventListener(t, onPayload));
+  } catch (_) {}
 
   pollTimer = setInterval(async () => {
     if (!selectedTaskId.value) return;
     await refreshSelectedTaskData();
-    if (detail.value && isTaskTerminalStatus(detail.value.status)) {
-      stopLiveStreams();
-      loadTasks(false);
-    }
+    if (detail.value && isTaskTerminalStatus(detail.value.status)) { stopLiveStreams(); loadTasks(false); }
   }, 2500);
 }
 
 async function selectTask(taskId) {
   stopLiveStreams();
-  selectedTaskId.value = taskId;
-  viewMode.value = "detail";
-  activeTab.value = "review";
-  focusedFindingId.value = null;
-  selectedEntityFilter.value = "";
-  liveStage.value = null;
-  liveMessage.value = "";
-  liveTokens.value = 0;
-  clearRoleProgress();
-
+  selectedTaskId.value = taskId; viewMode.value = "detail"; activeTab.value = "review";
+  focusedFindingId.value = null; selectedEntityFilter.value = "";
+  liveStage.value = null; liveMessage.value = ""; liveTokens.value = 0;
+  Object.keys(roleProgress).forEach((k) => delete roleProgress[k]);
   await refreshSelectedTaskData();
-  if (detail.value && isTaskActiveStatus(detail.value.status)) {
-    startLiveTracking(taskId);
-  }
+  if (detail.value && isTaskActiveStatus(detail.value.status)) startLiveTracking(taskId);
 }
 
 async function handleSubmitReview(payload) {
   submitting.value = true;
   try {
-    const resp = await submitReviewAsync(payload);
-    showToast(
-      resp.reused
-        ? `方案内容一致，直接复用历史结果 #${resp.taskId}`
-        : `已启动任务 #${resp.taskId}，正在实时跟踪进度`
-    );
+    const resp = await api.submitReviewAsync(payload);
+    showToast(resp.reused ? `方案内容一致，直接复用历史结果 #${resp.taskId}` : `已启动任务 #${resp.taskId}，正在实时跟踪进度`);
     await loadTasks(false);
     await selectTask(resp.taskId);
-  } catch (err) {
-    showToast("提交评审失败: " + err.message);
-  } finally {
-    submitting.value = false;
-  }
+  } catch (err) { showToast("提交评审失败: " + err.message); }
+  finally { submitting.value = false; }
 }
 
 async function handleCancelTask() {
   if (!detail.value || cancelling.value) return;
   cancelling.value = true;
   try {
-    await cancelReview(detail.value.taskId);
+    await api.cancelReview(detail.value.taskId);
     stopLiveStreams();
     showToast(`已中止任务 #${detail.value.taskId}`);
     await refreshSelectedTaskData();
     await loadTasks(false);
-  } catch (err) {
-    showToast("中止失败: " + err.message);
-  } finally {
-    cancelling.value = false;
-  }
+  } catch (err) { showToast("中止失败: " + err.message); }
+  finally { cancelling.value = false; }
 }
 
 function handleRerunTask() {
   if (!detail.value) return;
-  const snapshotDetail = detail.value;
-  const snapshotChunks = [...chunks.value];
+  const snapDetail = detail.value, snapChunks = [...chunks.value];
   showComposerView();
-  setTimeout(() => {
-    composerRef.value?.fillFromTask(snapshotDetail, snapshotChunks);
-  }, 0);
+  setTimeout(() => composerRef.value?.fillFromTask(snapDetail, snapChunks), 0);
 }
 
 function handleOpenCompare() {
-  if (tasks.value.length < 2) {
-    showToast("至少需要 2 条历史任务才能对比版本");
-    return;
-  }
+  if (tasks.value.length < 2) return showToast("至少需要 2 条历史任务才能对比版本");
   compareOpen.value = true;
 }
 
-function requestBatchDelete(ids) {
-  pendingDeleteIds.value = ids;
-}
-
 async function confirmBatchDelete() {
-  if (pendingDeleteIds.value.length === 0 || deleting.value) return;
+  if (!pendingDeleteIds.value.length || deleting.value) return;
   deleting.value = true;
   try {
-    const res = await batchDeleteReviews(pendingDeleteIds.value);
+    const res = await api.batchDeleteReviews(pendingDeleteIds.value);
     const deletedSet = new Set(res.deletedIds || pendingDeleteIds.value);
     showToast(`已删除 ${res.deletedCount} 条历史任务`);
     pendingDeleteIds.value = [];
     sidebarRef.value?.clearSelectionAndExit();
-
     if (selectedTaskId.value && deletedSet.has(selectedTaskId.value)) {
-      stopLiveStreams();
-      selectedTaskId.value = null;
       detail.value = null;
-      viewMode.value = "composer";
+      showComposerView();
     }
     await loadTasks(false);
-  } catch (err) {
-    showToast("批量删除失败: " + err.message);
-  } finally {
-    deleting.value = false;
-  }
-}
-
-function handleJumpEntity(entityId) {
-  selectedEntityFilter.value = entityId;
-  activeTab.value = "review";
+  } catch (err) { showToast("批量删除失败: " + err.message); }
+  finally { deleting.value = false; }
 }
 
 const kpis = computed(() => {
-  const total = findings.value.length;
-  const blocker = findings.value.filter((f) => f.finalSeverity === "BLOCKER").length;
-  const suggestion = findings.value.filter((f) => f.finalSeverity === "SUGGESTION").length;
-  const info = findings.value.filter((f) => f.finalSeverity === "INFO").length;
-  const verified = findings.value.filter((f) => f.evidenceVerified).length;
+  const fs = findings.value, total = fs.length;
+  const count = (sev) => fs.filter((f) => f.finalSeverity === sev).length;
+  const verified = fs.filter((f) => f.evidenceVerified).length;
   const contradicts = conflicts.value.filter((c) => c.relation === "CONTRADICT").length;
-  const entitiesCount = (detail.value?.canonicalEntities || []).length;
-  const vectorOn = chunks.value.some((c) => c.hasEmbedding);
-  return {
-    total,
-    blocker,
-    suggestion,
-    info,
-    verified,
-    verifyRate: total === 0 ? "—" : `${((verified * 100) / total).toFixed(1)}%`,
-    conflictsCount: conflicts.value.length,
-    contradicts,
-    chunksCount: chunks.value.length,
-    entitiesCount,
-    vectorOn
-  };
+  return [
+    { label: "确认的问题数", value: total, sub: `阻塞 ${count("BLOCKER")} · 建议 ${count("SUGGESTION")} · 提示 ${count("INFO")}` },
+    { label: "原文证据核对率", value: total ? `${((verified * 100) / total).toFixed(1)}%` : "—", sub: `${verified} / ${total} 条在原文中找到依据` },
+    { label: "观点交锋 / 对立分歧", value: `${conflicts.value.length} / ${contradicts}`, sub: `共比对 ${conflicts.value.length} 组同模块意见` },
+    { label: "方案分段 / 关键模块", value: `${chunks.value.length} / ${(detail.value?.canonicalEntities || []).length}`, sub: `检索方式：${chunks.value.some((c) => c.hasEmbedding) ? "语义 + 关键词" : "纯关键词兜底"}` }
+  ];
 });
 
-onMounted(() => {
-  applyTheme(theme.value);
-  loadHealth();
-  loadTasks(true);
-});
-
-onUnmounted(() => {
-  stopLiveStreams();
-});
+onMounted(() => { applyTheme(theme.value); loadHealth(); loadTasks(true); });
+onUnmounted(stopLiveStreams);
 </script>
 
 <template>
   <div class="app-shell">
     <TopBar
-      :health="health"
-      :health-failed="healthFailed"
-      :theme="theme"
+      :health="health" :health-failed="healthFailed" :theme="theme"
       @open-compare="handleOpenCompare"
-      @toggle-theme="toggleTheme"
+      @toggle-theme="applyTheme(theme === 'light' ? 'dark' : 'light')"
       @new-review="showComposerView"
     />
 
     <div class="workspace-body">
       <TaskSidebar
-        ref="sidebarRef"
-        :tasks="tasks"
-        :selected-task-id="selectedTaskId"
-        :deleting="deleting"
-        @select-task="selectTask"
-        @refresh="loadTasks(false)"
-        @delete-selected="requestBatchDelete"
+        ref="sidebarRef" :tasks="tasks" :selected-task-id="selectedTaskId" :deleting="deleting"
+        @select-task="selectTask" @refresh="loadTasks(false)" @delete-selected="(ids) => (pendingDeleteIds = ids)"
       />
 
       <main class="main-panel">
-        <ReviewComposer
-          v-if="viewMode === 'composer'"
-          ref="composerRef"
-          :submitting="submitting"
-          @submit="handleSubmitReview"
-        />
+        <ReviewComposer v-if="viewMode === 'composer'" ref="composerRef" :submitting="submitting" @submit="handleSubmitReview" />
 
         <section v-else-if="detail" class="detail-view">
-          <TaskDetailHeader
-            :detail="detail"
-            :sse-connected="sseConnected"
-            :cancelling="cancelling"
-            @cancel-task="handleCancelTask"
-            @rerun-task="handleRerunTask"
-          />
+          <div class="detail-header card">
+            <div class="detail-title-wrap">
+              <div class="detail-title-row">
+                <h1>{{ detail.docName }}</h1>
+                <span class="badge badge-neutral">v{{ detail.runVersion }}</span>
+                <span class="badge badge-info">{{ RUN_MODE_LABEL[detail.runMode] || detail.runMode }}</span>
+                <span class="badge" :class="getStatusMeta(detail.status).cls">{{ getStatusMeta(detail.status).label }}</span>
+                <span v-if="sseConnected" class="sse-badge">实时同步中</span>
+              </div>
+              <div class="muted small">
+                任务 #{{ detail.taskId }} · 指纹 {{ (detail.docHash || "").slice(0, 10) }}
+                · 创建于 {{ formatTime(detail.createdAt) }}
+                <template v-if="detail.finishedAt"> · 结束于 {{ formatTime(detail.finishedAt) }}</template>
+                <template v-if="detail.repoPath"> · 仓库: {{ detail.repoPath }}</template>
+              </div>
+            </div>
+            <div class="detail-header-actions">
+              <button v-if="isTaskActiveStatus(detail.status)" class="btn btn-danger" type="button" :disabled="cancelling" @click="handleCancelTask">
+                {{ cancelling ? "正在中止..." : "中止评审" }}
+              </button>
+              <button class="btn btn-secondary" type="button" @click="handleRerunTask">基于此任务参数重跑</button>
+            </div>
+          </div>
 
           <ProgressTheater
-            :detail="detail"
-            :health="health"
-            :live-stage="liveStage"
-            :live-message="liveMessage"
-            :live-tokens="liveTokens"
-            :role-progress="roleProgress"
-            :findings="findings"
+            :detail="detail" :health="health" :live-stage="liveStage"
+            :live-message="liveMessage" :live-tokens="liveTokens" :role-progress="roleProgress" :findings="findings"
           />
 
           <div class="kpi-strip">
-            <div class="kpi-card">
-              <div class="kpi-label">确认的问题数</div>
-              <div class="kpi-value">{{ kpis.total }}</div>
-              <div class="muted small">
-                阻塞 {{ kpis.blocker }} · 建议 {{ kpis.suggestion }} · 提示 {{ kpis.info }}
-              </div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-label">原文证据核对率</div>
-              <div class="kpi-value">{{ kpis.verifyRate }}</div>
-              <div class="muted small">{{ kpis.verified }} / {{ kpis.total }} 条在原文中找到依据</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-label">观点交锋 / 对立分歧</div>
-              <div class="kpi-value">{{ kpis.conflictsCount }} / {{ kpis.contradicts }}</div>
-              <div class="muted small">共比对 {{ kpis.conflictsCount }} 组同模块意见</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-label">方案分段 / 关键模块</div>
-              <div class="kpi-value">{{ kpis.chunksCount }} / {{ kpis.entitiesCount }}</div>
-              <div class="muted small">检索方式：{{ kpis.vectorOn ? "语义 + 关键词" : "纯关键词兜底" }}</div>
+            <div v-for="k in kpis" :key="k.label" class="kpi-card">
+              <div class="kpi-label">{{ k.label }}</div>
+              <div class="kpi-value">{{ k.value }}</div>
+              <div class="muted small">{{ k.sub }}</div>
             </div>
           </div>
 
@@ -445,54 +270,25 @@ onUnmounted(() => {
 
           <div class="tabs-bar">
             <button
-              v-for="tab in [
-                { key: 'review', label: '原文对照看问题' },
-                { key: 'debate', label: '意见分歧与裁决' },
-                { key: 'report', label: '完整评审报告' },
-                { key: 'observability', label: '关键模块与调用明细' }
-              ]"
-              :key="tab.key"
-              class="tab-btn"
-              :class="{ active: activeTab === tab.key }"
-              type="button"
-              @click="activeTab = tab.key"
-            >
-              {{ tab.label }}
-            </button>
+              v-for="tab in TABS" :key="tab.key" class="tab-btn"
+              :class="{ active: activeTab === tab.key }" type="button" @click="activeTab = tab.key"
+            >{{ tab.label }}</button>
           </div>
 
           <SplitReviewPane
-            v-show="activeTab === 'review'"
-            :chunks="chunks"
-            :findings="findings"
+            v-show="activeTab === 'review'" :chunks="chunks" :findings="findings"
             :canonical-entities="detail.canonicalEntities || []"
-            v-model:focused-finding-id="focusedFindingId"
-            v-model:selected-entity-filter="selectedEntityFilter"
+            v-model:focused-finding-id="focusedFindingId" v-model:selected-entity-filter="selectedEntityFilter"
           />
-
-          <DebateArena
-            v-show="activeTab === 'debate'"
-            :conflicts="conflicts"
-            :findings="findings"
-          />
-
+          <DebateArena v-show="activeTab === 'debate'" :conflicts="conflicts" :findings="findings" />
           <ReportExporter
-            v-show="activeTab === 'report'"
-            :detail="detail"
-            :chunks="chunks"
-            :findings="findings"
-            :conflicts="conflicts"
-            :telemetry="telemetry"
-            :report-markdown="reportMarkdown"
-            @toast="showToast"
+            v-show="activeTab === 'report'" :detail="detail" :chunks="chunks" :findings="findings"
+            :conflicts="conflicts" :telemetry="telemetry" :report-markdown="reportMarkdown" @toast="showToast"
           />
-
           <ObservabilityPanel
-            v-show="activeTab === 'observability'"
-            :canonical-entities="detail.canonicalEntities || []"
-            :findings="findings"
-            :telemetry="telemetry"
-            @jump-entity="handleJumpEntity"
+            v-show="activeTab === 'observability'" :canonical-entities="detail.canonicalEntities || []"
+            :findings="findings" :telemetry="telemetry"
+            @jump-entity="(id) => { selectedEntityFilter = id; activeTab = 'review'; }"
           />
         </section>
       </main>
@@ -500,15 +296,18 @@ onUnmounted(() => {
 
     <CompareModal :open="compareOpen" :tasks="tasks" @close="compareOpen = false" @toast="showToast" />
 
-    <ConfirmDialog
-      :open="pendingDeleteIds.length > 0"
-      title="批量删除历史任务"
-      :message="`确认永久删除选中的 ${pendingDeleteIds.length} 条历史任务及其评审记录？删除后无法恢复。`"
-      confirm-text="确认删除"
-      :loading="deleting"
-      @confirm="confirmBatchDelete"
-      @cancel="pendingDeleteIds = []"
-    />
+    <div v-if="pendingDeleteIds.length" class="modal-backdrop" role="dialog" aria-modal="true" @click.self="pendingDeleteIds = []">
+      <div class="modal-card modal-card-sm">
+        <div class="modal-header"><h2>批量删除历史任务</h2></div>
+        <div class="muted">确认永久删除选中的 {{ pendingDeleteIds.length }} 条历史任务及其评审记录？删除后无法恢复。</div>
+        <div class="modal-actions">
+          <button class="btn btn-secondary" type="button" :disabled="deleting" @click="pendingDeleteIds = []">取消</button>
+          <button class="btn btn-danger-solid" type="button" :disabled="deleting" @click="confirmBatchDelete">
+            {{ deleting ? "处理中..." : "确认删除" }}
+          </button>
+        </div>
+      </div>
+    </div>
 
     <div class="toast-container">
       <div v-for="t in toasts" :key="t.id" class="toast">{{ t.msg }}</div>

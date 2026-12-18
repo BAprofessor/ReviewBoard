@@ -3,32 +3,17 @@ import { computed, ref } from "vue";
 import { downloadTextFile, renderMarkdownSafe } from "../utils/formatters";
 
 const props = defineProps({
-  detail: { type: Object, required: true },
-  chunks: { type: Array, default: () => [] },
-  findings: { type: Array, default: () => [] },
-  conflicts: { type: Array, default: () => [] },
-  telemetry: { type: Array, default: () => [] },
-  reportMarkdown: { type: String, default: "" }
+  detail: { type: Object, required: true }, chunks: { type: Array, default: () => [] },
+  findings: { type: Array, default: () => [] }, conflicts: { type: Array, default: () => [] },
+  telemetry: { type: Array, default: () => [] }, reportMarkdown: { type: String, default: "" }
 });
-
 const emit = defineEmits(["toast"]);
 
+const MODES = [{ val: "preview", label: "排版预览" }, { val: "markdown", label: "Markdown 原文" }, { val: "json", label: "结构化数据 (JSON)" }];
 const mode = ref("preview");
-
-const structuredJson = computed(() =>
-  JSON.stringify(
-    {
-      task: props.detail,
-      chunks: props.chunks,
-      findings: props.findings,
-      conflicts: props.conflicts,
-      telemetry: props.telemetry
-    },
-    null,
-    2
-  )
-);
-
+const structuredJson = computed(() => JSON.stringify({
+  task: props.detail, chunks: props.chunks, findings: props.findings, conflicts: props.conflicts, telemetry: props.telemetry
+}, null, 2));
 const renderedHtml = computed(() => renderMarkdownSafe(props.reportMarkdown));
 
 async function copyCurrent() {
@@ -37,51 +22,22 @@ async function copyCurrent() {
   await navigator.clipboard.writeText(text);
   emit("toast", "已复制到剪贴板");
 }
-
-function downloadMd() {
-  if (!props.reportMarkdown || !props.detail) return;
-  downloadTextFile(
-    `review-${props.detail.taskId}-v${props.detail.runVersion}.md`,
-    props.reportMarkdown,
-    "text/markdown;charset=utf-8"
-  );
-}
-
-function downloadJson() {
-  if (!props.detail) return;
-  downloadTextFile(
-    `review-${props.detail.taskId}-v${props.detail.runVersion}.json`,
-    structuredJson.value,
-    "application/json;charset=utf-8"
-  );
-}
+const exportFile = (ext, content, mime) => content && props.detail &&
+  downloadTextFile(`review-${props.detail.taskId}-v${props.detail.runVersion}.${ext}`, content, mime);
 </script>
 
 <template>
   <div class="card">
     <div class="pane-header">
       <div class="report-mode-switch">
-        <button
-          v-for="opt in [
-            { val: 'preview', label: '排版预览' },
-            { val: 'markdown', label: 'Markdown 原文' },
-            { val: 'json', label: '结构化数据 (JSON)' }
-          ]"
-          :key="opt.val"
-          class="pill-btn"
-          :class="{ active: mode === opt.val }"
-          type="button"
-          @click="mode = opt.val"
-        >
+        <button v-for="opt in MODES" :key="opt.val" class="pill-btn" :class="{ active: mode === opt.val }" type="button" @click="mode = opt.val">
           {{ opt.label }}
         </button>
       </div>
       <div class="report-export-actions">
         <button class="btn btn-xs btn-secondary" type="button" @click="copyCurrent">复制当前内容</button>
-        <button class="btn btn-xs btn-secondary" type="button" :disabled="!reportMarkdown" @click="downloadMd">
-          导出 .md
-        </button>
-        <button class="btn btn-xs btn-primary" type="button" @click="downloadJson">导出 .json</button>
+        <button class="btn btn-xs btn-secondary" type="button" :disabled="!reportMarkdown" @click="exportFile('md', reportMarkdown, 'text/markdown;charset=utf-8')">导出 .md</button>
+        <button class="btn btn-xs btn-primary" type="button" @click="exportFile('json', structuredJson, 'application/json;charset=utf-8')">导出 .json</button>
       </div>
     </div>
 

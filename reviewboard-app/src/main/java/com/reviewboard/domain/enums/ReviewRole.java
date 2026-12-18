@@ -1,11 +1,11 @@
 package com.reviewboard.domain.enums;
 
-/**
- * 四大评审智能体角色。
- */
+import java.util.Locale;
+
 public enum ReviewRole {
-    ARCH,
-    SECURITY,
-    PERF,
-    TEST
+    ARCH, SECURITY, PERF, TEST;
+
+    public String configKey() {
+        return name().toLowerCase(Locale.ROOT);
+    }
 }

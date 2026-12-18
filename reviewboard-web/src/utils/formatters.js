@@ -15,13 +15,8 @@ export const ROLE_LIST = [
 ];
 
 export const ROLE_NAME_MAP = {
-  ARCH: "架构",
-  SECURITY: "安全",
-  PERF: "性能",
-  TEST: "测试",
-  "entity-extractor": "关键词提取",
-  "conflict-judge": "分歧裁决",
-  arbitrator: "最终拍板"
+  ARCH: "架构", SECURITY: "安全", PERF: "性能", TEST: "测试",
+  "entity-extractor": "关键词提取", "conflict-judge": "分歧裁决", arbitrator: "最终拍板"
 };
 
 export const STATUS_META = {
@@ -33,29 +28,10 @@ export const STATUS_META = {
   FAILED: { label: "执行失败", cls: "badge-failed" }
 };
 
-export const SEVERITY_LABEL = {
-  BLOCKER: "阻塞问题",
-  SUGGESTION: "优化建议",
-  INFO: "提示"
-};
-
-export const RELATION_LABEL = {
-  CONTRADICT: "意见相反",
-  DUPLICATE: "观点一致",
-  COMPLEMENT: "互相补充"
-};
-
-export const RESOLUTION_LABEL = {
-  RESOLVED_A: "采纳 A 方",
-  RESOLVED_B: "采纳 B 方",
-  COMPROMISE: "折中方案",
-  UNRESOLVED: "待人工拍板"
-};
-
-export const RUN_MODE_LABEL = {
-  DOC_ONLY: "仅审设计文档",
-  DOC_WITH_REPO: "文档 + 代码仓库联合"
-};
+export const SEVERITY_LABEL = { BLOCKER: "阻塞问题", SUGGESTION: "优化建议", INFO: "提示" };
+export const RELATION_LABEL = { CONTRADICT: "意见相反", DUPLICATE: "观点一致", COMPLEMENT: "互相补充" };
+export const RESOLUTION_LABEL = { RESOLVED_A: "采纳 A 方", RESOLVED_B: "采纳 B 方", COMPROMISE: "折中方案", UNRESOLVED: "待人工拍板" };
+export const RUN_MODE_LABEL = { DOC_ONLY: "仅审设计文档", DOC_WITH_REPO: "文档 + 代码仓库联合" };
 
 export const SAMPLE_DOCS = {
   booking: {
@@ -86,43 +62,56 @@ export const SAMPLE_DOCS = {
 
 ## 3. 日终批处理与测试验收
 夜间任务执行 \`SELECT * FROM pay_bill WHERE bill_date = ?\` 全量拉取千万级明细进 JVM 内存对账；验收仅验证全额支付主流程，未覆盖部分退款与重复回调边界测试。`
+  },
+  rbac: {
+    docName: "rbac-permission-refactor.md",
+    content: `# 多租户 RBAC 权限中心重构方案
+
+## 1. 租户隔离与 Token 设计
+权限查询接口 \`GET /api/rbac/users/{userId}/roles\` 直接按 \`userId\` 查询 \`sys_user_role\` 表，查询条件未强制拼入 \`tenant_id\` 隔离条件。登录签发 30 天有效期的无状态 JWT，将全部权限列表写入 Payload 且不设黑名单或版本号吊销机制。
+
+## 2. 角色树缓存与一致性
+为降低数据库压力，权限矩阵在网关本地缓存 24 小时不主动失效；但安全规范同时要求管理员收回敏感角色权限后，必须在 3 秒内全网生效并阻断已登录会话。
+
+## 3. 模块依赖与菜单查询
+\`AuthService\` 直接注入 \`UserService\` 进行身份校验，同时 \`UserService\` 也注入 \`AuthService\` 刷新权限缓存；加载多级部门与菜单权限树时，循环对每个子节点发起一次数据库查询。
+
+## 4. 验收测试
+只测单租户正常登录与权限赋予，未安排跨租户越权渗透测试与权限吊销实时性回归测试。`
+  },
+  seckill: {
+    docName: "seckill-export-design.md",
+    content: `# 大促秒杀下单与订单导出方案
+
+## 1. 秒杀扣减与下单链路
+对外提供 \`POST /api/seckill/orders\`，接口未配置单用户限流与防重放校验；扣减库存采用先查余量再执行 \`UPDATE seckill_stock SET stock = stock - 1 WHERE item_id = ?\`（未带 \`stock > 0\` 原子条件）。方案一方面要求接口 50ms 内同步落库并返回最终订单号，另一方面又要求通过 Kafka 异步削峰排队创建订单。
+
+## 2. 运营报表导出接口
+提供 \`GET /api/seckill/export?filter=...\`，后端将前端传入的 \`filter\` 过滤片段直接拼接进 SQL \`WHERE\` 子句；并在 Web 请求线程内同步查询百万级订单写入内存工作簿后直接返回文件流，未采用异步导出与流式分页写入。
+
+## 3. 测试与压测验收
+仅在测试环境以 10 并发手工验证下单成功主流程，未覆盖瞬时高并发超卖校验、异常回滚及大文件导出内存压测。`
   }
 };
 
-export function isTaskActiveStatus(status) {
-  return status === "RUNNING" || status === "PENDING";
-}
+export const isTaskActiveStatus = (s) => s === "RUNNING" || s === "PENDING";
+export const isTaskTerminalStatus = (s) => ["DONE", "DEGRADED_DONE", "CANCELLED", "FAILED"].includes(s);
+export const getStatusMeta = (s) => STATUS_META[s] || { label: s || "—", cls: "badge-neutral" };
 
-export function isTaskTerminalStatus(status) {
-  return status === "DONE" || status === "DEGRADED_DONE" || status === "CANCELLED" || status === "FAILED";
-}
-
-export function getStatusMeta(status) {
-  return STATUS_META[status] || { label: status || "—", cls: "badge-neutral" };
-}
-
-export function escapeHtml(text) {
-  if (text === null || text === undefined) return "";
-  return String(text)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
+const HTML_ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+export const escapeHtml = (t) => (t == null ? "" : String(t).replace(/[&<>"']/g, (c) => HTML_ESC[c]));
 
 export function formatTime(value) {
-  if (value === null || value === undefined || value === "") return "—";
+  if (value == null || value === "") return "—";
   const pad = (n) => String(n).padStart(2, "0");
   if (Array.isArray(value)) {
     const [y, m = 1, d = 1, hh = 0, mm = 0, ss = 0] = value;
     return `${y}-${pad(m)}-${pad(d)} ${pad(hh)}:${pad(mm)}:${pad(ss)}`;
   }
-  const date = new Date(value);
-  if (!Number.isNaN(date.getTime())) {
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-  }
-  return String(value).replace("T", " ").slice(0, 19);
+  const dt = new Date(value);
+  return Number.isNaN(dt.getTime())
+    ? String(value).replace("T", " ").slice(0, 19)
+    : `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}:${pad(dt.getSeconds())}`;
 }
 
 export function renderChunkHighlightedHtml(chunk, findings, focusedFindingId) {
@@ -131,247 +120,134 @@ export function renderChunkHighlightedHtml(chunk, findings, focusedFindingId) {
   for (const f of findings) {
     const ev = f.evidence;
     if (!ev) continue;
-    let localStart = -1;
-    let localEnd = -1;
+    let s = -1, e = -1;
     if (typeof ev.charStart === "number" && typeof ev.charEnd === "number") {
-      const s = ev.charStart - chunk.charStart;
-      const e = ev.charEnd - chunk.charStart;
-      if (s >= 0 && e > s && e <= text.length) {
-        localStart = s;
-        localEnd = e;
-      }
+      const ls = ev.charStart - chunk.charStart, le = ev.charEnd - chunk.charStart;
+      if (ls >= 0 && le > ls && le <= text.length) { s = ls; e = le; }
     }
-    if (localStart < 0 && ev.quote) {
+    if (s < 0 && ev.quote) {
       const idx = text.indexOf(ev.quote);
-      if (idx >= 0) {
-        localStart = idx;
-        localEnd = idx + ev.quote.length;
-      }
+      if (idx >= 0) { s = idx; e = idx + ev.quote.length; }
     }
-    if (localStart >= 0) {
-      ranges.push({ start: localStart, end: localEnd, finding: f });
-    }
+    if (s >= 0) ranges.push({ start: s, end: e, finding: f });
   }
-  if (ranges.length === 0) {
-    return escapeHtml(text);
-  }
+  if (!ranges.length) return escapeHtml(text);
 
   ranges.sort((a, b) => a.start - b.start || (b.end - b.start) - (a.end - a.start));
-  const nonOverlapping = [];
-  let cursor = 0;
+  let html = "", pos = 0;
   for (const r of ranges) {
-    if (r.start >= cursor) {
-      nonOverlapping.push(r);
-      cursor = r.end;
-    }
-  }
-
-  let html = "";
-  let pos = 0;
-  for (const r of nonOverlapping) {
-    html += escapeHtml(text.slice(pos, r.start));
+    if (r.start < pos) continue;
     const sev = (r.finding.finalSeverity || "info").toLowerCase();
-    const focusedCls = focusedFindingId === r.finding.id ? " hl-focus" : "";
-    const roleName = ROLE_NAME_MAP[r.finding.role] || r.finding.role;
-    html += `<mark class="hl-mark hl-${sev}${focusedCls}" data-finding-id="${r.finding.id}" title="${escapeHtml(roleName + ": " + r.finding.claim)}">${escapeHtml(text.slice(r.start, r.end))}</mark>`;
+    const cls = `hl-mark hl-${sev}${focusedFindingId === r.finding.id ? " hl-focus" : ""}`;
+    const tip = `${ROLE_NAME_MAP[r.finding.role] || r.finding.role}: ${r.finding.claim}`;
+    html += `${escapeHtml(text.slice(pos, r.start))}<mark class="${cls}" data-finding-id="${r.finding.id}" title="${escapeHtml(tip)}">${escapeHtml(text.slice(r.start, r.end))}</mark>`;
     pos = r.end;
   }
-  html += escapeHtml(text.slice(pos));
-  return html;
+  return html + escapeHtml(text.slice(pos));
 }
 
 function inlineMd(text) {
-  let safe = escapeHtml(text);
-  const codeSlots = [];
-  safe = safe.replace(/`([^`]+)`/g, (_, code) => {
-    const idx = codeSlots.length;
-    codeSlots.push(`<code>${code}</code>`);
-    return `\u0000RB_CODE_${idx}\u0000`;
-  });
-  safe = safe.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  safe = safe.replace(/\u0000RB_CODE_(\d+)\u0000/g, (_, idx) => codeSlots[Number(idx)] || "");
-  return safe;
+  const slots = [];
+  return escapeHtml(text)
+    .replace(/`([^`]+)`/g, (_, c) => `\u0000C${slots.push(`<code>${c}</code>`) - 1}\u0000`)
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\u0000C(\d+)\u0000/g, (_, i) => slots[Number(i)] || "");
 }
 
 export function reconstructDocumentFromChunks(chunks) {
-  if (!Array.isArray(chunks) || chunks.length === 0) return "";
-  const sorted = [...chunks].sort((a, b) => (a.seq || 0) - (b.seq || 0));
-  let result = "";
-  let prevCharEnd = null;
-  for (const chunk of sorted) {
-    const content = chunk.content || "";
+  if (!Array.isArray(chunks) || !chunks.length) return "";
+  let res = "", prevEnd = null;
+  for (const c of [...chunks].sort((a, b) => (a.seq || 0) - (b.seq || 0))) {
+    const content = c.content || "";
     if (!content) continue;
-    if (
-      prevCharEnd !== null &&
-      typeof chunk.charStart === "number" &&
-      typeof chunk.charEnd === "number" &&
-      chunk.charStart < prevCharEnd
-    ) {
-      const overlap = prevCharEnd - chunk.charStart;
-      if (overlap < content.length) {
-        result += content.slice(overlap);
-      }
-      prevCharEnd = Math.max(prevCharEnd, chunk.charEnd);
+    if (prevEnd !== null && typeof c.charStart === "number" && typeof c.charEnd === "number" && c.charStart < prevEnd) {
+      const overlap = prevEnd - c.charStart;
+      if (overlap < content.length) res += content.slice(overlap);
+      prevEnd = Math.max(prevEnd, c.charEnd);
     } else {
-      if (result.length > 0) {
-        result += "\n\n";
-      }
-      result += content;
-      prevCharEnd = typeof chunk.charEnd === "number" ? chunk.charEnd : null;
+      res += (res ? "\n\n" : "") + content;
+      prevEnd = typeof c.charEnd === "number" ? c.charEnd : null;
     }
   }
-  return result;
+  return res;
 }
 
 export function renderMarkdownSafe(markdown) {
-  const lines = String(markdown || "").replace(/\r\n/g, "\n").split("\n");
   const out = [];
-  let inCode = false;
-  let codeLang = "";
-  let codeLines = [];
-  let inList = false;
-  let tableBuffer = [];
-
-  const flushList = () => {
-    if (inList) {
-      out.push("</ul>");
-      inList = false;
-    }
-  };
-
+  let inCode = false, codeLang = "", codeLines = [], inList = false, table = [];
+  const flushList = () => { if (inList) { out.push("</ul>"); inList = false; } };
   const flushTable = () => {
-    if (tableBuffer.length < 2) {
-      tableBuffer.forEach((l) => out.push(`<p>${inlineMd(l)}</p>`));
-      tableBuffer = [];
-      return;
-    }
-    const parseCells = (row) => row.replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
-    const headers = parseCells(tableBuffer[0]);
-    const bodyRows = tableBuffer.slice(2);
-    let html = "<table><thead><tr>" + headers.map((h) => `<th>${inlineMd(h)}</th>`).join("") + "</tr></thead><tbody>";
-    for (const r of bodyRows) {
-      const cells = parseCells(r);
-      html += "<tr>" + cells.map((c) => `<td>${inlineMd(c)}</td>`).join("") + "</tr>";
-    }
-    html += "</tbody></table>";
-    out.push(html);
-    tableBuffer = [];
+    if (!table.length) return;
+    if (table.length < 2) { table.forEach((l) => out.push(`<p>${inlineMd(l)}</p>`)); table = []; return; }
+    const cells = (row) => row.replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+    const head = cells(table[0]).map((h) => `<th>${inlineMd(h)}</th>`).join("");
+    const body = table.slice(2).map((r) => `<tr>${cells(r).map((c) => `<td>${inlineMd(c)}</td>`).join("")}</tr>`).join("");
+    out.push(`<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`);
+    table = [];
   };
+  const pushCode = () => out.push(`<pre class="report-raw"><code class="lang-${escapeHtml(codeLang)}">${escapeHtml(codeLines.join("\n"))}</code></pre>`);
 
-  for (const line of lines) {
-    if (line.trim().startsWith("```")) {
-      flushList();
-      flushTable();
-      if (!inCode) {
-        inCode = true;
-        codeLang = line.trim().slice(3).trim();
-        codeLines = [];
-      } else {
-        out.push(`<pre class="report-raw"><code class="lang-${escapeHtml(codeLang)}">${escapeHtml(codeLines.join("\n"))}</code></pre>`);
-        inCode = false;
-      }
+  for (const line of String(markdown || "").replace(/\r\n/g, "\n").split("\n")) {
+    const t = line.trim();
+    if (t.startsWith("```")) {
+      flushList(); flushTable();
+      if (!inCode) { inCode = true; codeLang = t.slice(3).trim(); codeLines = []; }
+      else { pushCode(); inCode = false; }
       continue;
     }
-    if (inCode) {
-      codeLines.push(line);
-      continue;
-    }
-    if (line.trim().startsWith("|") && line.includes("|")) {
-      flushList();
-      tableBuffer.push(line.trim());
-      continue;
-    }
+    if (inCode) { codeLines.push(line); continue; }
+    if (t.startsWith("|") && t.includes("|")) { flushList(); table.push(t); continue; }
     flushTable();
-
-    const trimmed = line.trim();
-    if (!trimmed) {
-      flushList();
-      continue;
-    }
-    const hMatch = /^(#{1,4})\s+(.*)$/.exec(trimmed);
-    if (hMatch) {
-      flushList();
-      const level = hMatch[1].length;
-      out.push(`<h${level}>${inlineMd(hMatch[2])}</h${level}>`);
-      continue;
-    }
-    if (trimmed.startsWith(">")) {
-      flushList();
-      out.push(`<blockquote>${inlineMd(trimmed.replace(/^>\s?/, ""))}</blockquote>`);
-      continue;
-    }
-    if (/^[-*]\s+/.test(trimmed)) {
-      if (!inList) {
-        out.push("<ul>");
-        inList = true;
-      }
-      out.push(`<li>${inlineMd(trimmed.replace(/^[-*]\s+/, ""))}</li>`);
+    if (!t) { flushList(); continue; }
+    const hm = /^(#{1,4})\s+(.*)$/.exec(t);
+    if (hm) { flushList(); out.push(`<h${hm[1].length}>${inlineMd(hm[2])}</h${hm[1].length}>`); continue; }
+    if (t.startsWith(">")) { flushList(); out.push(`<blockquote>${inlineMd(t.replace(/^>\s?/, ""))}</blockquote>`); continue; }
+    if (/^[-*]\s+/.test(t)) {
+      if (!inList) { out.push("<ul>"); inList = true; }
+      out.push(`<li>${inlineMd(t.replace(/^[-*]\s+/, ""))}</li>`);
       continue;
     }
     flushList();
-    out.push(`<p>${inlineMd(trimmed)}</p>`);
+    out.push(`<p>${inlineMd(t)}</p>`);
   }
-  if (inCode) {
-    out.push(`<pre class="report-raw"><code class="lang-${escapeHtml(codeLang)}">${escapeHtml(codeLines.join("\n"))}</code></pre>`);
-  }
-  flushList();
-  flushTable();
+  if (inCode) pushCode();
+  flushList(); flushTable();
   return out.join("\n");
 }
 
-function bigrams(str) {
-  const clean = String(str || "").replace(/\s+/g, "").toLowerCase();
-  const set = new Set();
-  for (let i = 0; i < clean.length - 1; i++) {
-    set.add(clean.slice(i, i + 2));
-  }
-  return set;
-}
-
 function jaccard(a, b) {
-  const sa = bigrams(a);
-  const sb = bigrams(b);
-  if (sa.size === 0 || sb.size === 0) return 0;
+  const grams = (s) => {
+    const clean = String(s || "").replace(/\s+/g, "").toLowerCase(), set = new Set();
+    for (let i = 0; i < clean.length - 1; i++) set.add(clean.slice(i, i + 2));
+    return set;
+  };
+  const sa = grams(a), sb = grams(b);
+  if (!sa.size || !sb.size) return 0;
   let inter = 0;
-  sa.forEach((g) => {
-    if (sb.has(g)) inter++;
-  });
+  sa.forEach((g) => { if (sb.has(g)) inter++; });
   return inter / (sa.size + sb.size - inter);
 }
 
 export function compareFindingsHeuristic(baseFindings, targetFindings) {
-  const matchedTargetIdx = new Set();
-  const fixed = [];
-  const persisted = [];
-
+  const matched = new Set(), fixed = [], persisted = [];
+  const targets = targetFindings || [];
   for (const bf of baseFindings || []) {
-    let bestIdx = -1;
-    let bestScore = 0;
-    (targetFindings || []).forEach((tf, idx) => {
-      if (matchedTargetIdx.has(idx)) return;
+    let bestIdx = -1, bestScore = 0;
+    targets.forEach((tf, idx) => {
+      if (matched.has(idx)) return;
       const sim = jaccard(bf.claim, tf.claim) + (bf.entityId === tf.entityId ? 0.18 : 0);
-      if (sim > bestScore) {
-        bestScore = sim;
-        bestIdx = idx;
-      }
+      if (sim > bestScore) { bestScore = sim; bestIdx = idx; }
     });
     if (bestIdx >= 0 && bestScore >= 0.42) {
-      matchedTargetIdx.add(bestIdx);
-      persisted.push({ base: bf, target: targetFindings[bestIdx], score: Math.min(1, bestScore) });
-    } else {
-      fixed.push(bf);
-    }
+      matched.add(bestIdx);
+      persisted.push({ base: bf, target: targets[bestIdx], score: Math.min(1, bestScore) });
+    } else fixed.push(bf);
   }
-  const added = (targetFindings || []).filter((_, idx) => !matchedTargetIdx.has(idx));
-  return { fixed, persisted, added };
+  return { fixed, persisted, added: targets.filter((_, idx) => !matched.has(idx)) };
 }
 
 export function downloadTextFile(filename, content, mime) {
-  const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
+  const url = URL.createObjectURL(new Blob([content], { type: mime }));
+  Object.assign(document.createElement("a"), { href: url, download: filename }).click();
   URL.revokeObjectURL(url);
 }

@@ -10,9 +10,6 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/**
- * 基础健康与核心配置摘要接口（仅暴露脱敏后的模型及预算配置）。
- */
 @RestController
 @RequestMapping("/api/v1")
 public class HealthController {
@@ -30,8 +27,7 @@ public class HealthController {
     @GetMapping("/health")
     public Map<String, Object> health() {
         Map<String, String> roleModels = new LinkedHashMap<>();
-        properties.getLlm().getRoles().forEach(
-                (role, config) -> roleModels.put(role, config.getModelName()));
+        properties.getLlm().getRoles().forEach((role, cfg) -> roleModels.put(role, cfg.getModelName()));
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("status", "UP");

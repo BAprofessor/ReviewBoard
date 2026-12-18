@@ -2,72 +2,47 @@
 import { reactive, ref } from "vue";
 import { SAMPLE_DOCS, reconstructDocumentFromChunks } from "../utils/formatters";
 
-const props = defineProps({
-  submitting: { type: Boolean, default: false }
-});
-
+defineProps({ submitting: Boolean });
 const emit = defineEmits(["submit"]);
 
-const form = reactive({
-  docName: "",
-  runMode: "DOC_ONLY",
-  repoPath: "",
-  content: "",
-  force: false
-});
-
+const SAMPLES = [
+  { key: "booking", label: "示例 1：高并发场馆预订" },
+  { key: "payment", label: "示例 2：支付账单对账" },
+  { key: "rbac", label: "示例 3：多租户 RBAC 权限" },
+  { key: "seckill", label: "示例 4：大促秒杀与导出" }
+];
+const form = reactive({ docName: "", runMode: "DOC_ONLY", repoPath: "", content: "", force: false });
 const dragOver = ref(false);
 
 function applySample(key) {
-  const sample = SAMPLE_DOCS[key];
-  if (!sample) return;
-  form.docName = sample.docName;
-  form.content = sample.content;
+  const s = SAMPLE_DOCS[key];
+  if (s) { form.docName = s.docName; form.content = s.content; }
 }
 
 function loadMarkdownFile(file) {
   if (!file) return;
   const reader = new FileReader();
-  reader.onload = () => {
-    form.docName = file.name;
-    form.content = String(reader.result || "");
-  };
+  reader.onload = () => { form.docName = file.name; form.content = String(reader.result || ""); };
   reader.readAsText(file, "UTF-8");
 }
 
-function onFileChange(e) {
-  const file = e.target.files?.[0];
-  loadMarkdownFile(file);
-  e.target.value = "";
-}
-
-function onDrop(e) {
-  dragOver.value = false;
-  const file = e.dataTransfer?.files?.[0];
-  if (file) {
-    loadMarkdownFile(file);
-  }
-}
+function onFileChange(e) { loadMarkdownFile(e.target.files?.[0]); e.target.value = ""; }
+function onDrop(e) { dragOver.value = false; loadMarkdownFile(e.dataTransfer?.files?.[0]); }
 
 function handleSubmit() {
   emit("submit", {
-    docName: form.docName.trim(),
-    content: form.content,
-    runMode: form.runMode,
-    repoPath: form.runMode === "DOC_WITH_REPO" ? form.repoPath.trim() : null,
-    force: form.force
+    docName: form.docName.trim(), content: form.content, runMode: form.runMode,
+    repoPath: form.runMode === "DOC_WITH_REPO" ? form.repoPath.trim() : null, force: form.force
   });
 }
 
 function fillFromTask(detail, chunks) {
   if (!detail) return;
-  form.docName = detail.docName || "";
-  form.runMode = detail.runMode || "DOC_ONLY";
-  form.repoPath = detail.repoPath || "";
-  form.content = reconstructDocumentFromChunks(chunks);
-  form.force = true;
+  Object.assign(form, {
+    docName: detail.docName || "", runMode: detail.runMode || "DOC_ONLY",
+    repoPath: detail.repoPath || "", content: reconstructDocumentFromChunks(chunks), force: true
+  });
 }
-
 defineExpose({ fillFromTask });
 </script>
 
@@ -80,11 +55,8 @@ defineExpose({ fillFromTask });
           <p class="muted">上传或粘贴 Markdown 技术方案，架构、安全、性能、测试 4 位 AI 将并行检查并实时回传进展。</p>
         </div>
         <div class="sample-buttons">
-          <button class="btn btn-xs btn-secondary" type="button" @click="applySample('booking')">
-            示例 1：高并发场馆预订
-          </button>
-          <button class="btn btn-xs btn-secondary" type="button" @click="applySample('payment')">
-            示例 2：支付账单对账
+          <button v-for="s in SAMPLES" :key="s.key" class="btn btn-xs btn-secondary" type="button" @click="applySample(s.key)">
+            {{ s.label }}
           </button>
         </div>
       </div>
@@ -122,14 +94,9 @@ defineExpose({ fillFromTask });
 
         <label class="field">
           <textarea
-            v-model="form.content"
-            rows="15"
-            required
-            :class="{ 'drag-over': dragOver }"
+            v-model="form.content" rows="15" required :class="{ 'drag-over': dragOver }"
             placeholder="在此粘贴 Markdown 技术方案（建议包含接口定义、表结构、缓存/消息队列、验收标准等）..."
-            @dragover.prevent="dragOver = true"
-            @dragleave="dragOver = false"
-            @drop.prevent="onDrop"
+            @dragover.prevent="dragOver = true" @dragleave="dragOver = false" @drop.prevent="onDrop"
           />
         </label>
 

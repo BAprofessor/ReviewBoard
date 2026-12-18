@@ -7,9 +7,6 @@ import org.springframework.util.StringUtils;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/**
- * ReviewBoard 外部化配置属性，绑定 reviewboard.* 前缀。
- */
 @Data
 @ConfigurationProperties(prefix = "reviewboard")
 public class ReviewBoardProperties {
@@ -18,44 +15,20 @@ public class ReviewBoardProperties {
     private EmbeddingProperties embedding = new EmbeddingProperties();
     private BudgetProperties budget = new BudgetProperties();
 
-    /**
-     * 解析指定角色生效的 Base URL；若角色未单独覆盖，则回退到全局默认地址。
-     */
-    public String resolveBaseUrl(RoleModelConfig roleConfig) {
-        if (roleConfig != null && StringUtils.hasText(roleConfig.getBaseUrl())) {
-            return roleConfig.getBaseUrl();
-        }
-        return llm.getDefaultBaseUrl();
+    public String resolveBaseUrl(RoleModelConfig cfg) {
+        return (cfg != null && StringUtils.hasText(cfg.getBaseUrl())) ? cfg.getBaseUrl() : llm.getDefaultBaseUrl();
     }
 
-    /**
-     * 解析指定角色生效的 API Key；若角色未单独覆盖，则回退到全局默认 Key。
-     */
-    public String resolveApiKey(RoleModelConfig roleConfig) {
-        if (roleConfig != null && StringUtils.hasText(roleConfig.getApiKey())) {
-            return roleConfig.getApiKey();
-        }
-        return llm.getDefaultApiKey();
+    public String resolveApiKey(RoleModelConfig cfg) {
+        return (cfg != null && StringUtils.hasText(cfg.getApiKey())) ? cfg.getApiKey() : llm.getDefaultApiKey();
     }
 
-    /**
-     * 解析 Embedding 生效的 Base URL；若未单独配置，则回退到全局默认地址。
-     */
     public String resolveEmbeddingBaseUrl() {
-        if (StringUtils.hasText(embedding.getBaseUrl())) {
-            return embedding.getBaseUrl();
-        }
-        return llm.getDefaultBaseUrl();
+        return StringUtils.hasText(embedding.getBaseUrl()) ? embedding.getBaseUrl() : llm.getDefaultBaseUrl();
     }
 
-    /**
-     * 解析 Embedding 生效的 API Key；若未单独配置，则回退到全局默认 Key。
-     */
     public String resolveEmbeddingApiKey() {
-        if (StringUtils.hasText(embedding.getApiKey())) {
-            return embedding.getApiKey();
-        }
-        return llm.getDefaultApiKey();
+        return StringUtils.hasText(embedding.getApiKey()) ? embedding.getApiKey() : llm.getDefaultApiKey();
     }
 
     @Data
