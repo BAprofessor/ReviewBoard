@@ -4,7 +4,7 @@
 
 `Java 21` · `Spring Boot 3.4` · `LangChain4j 1.24` · `MySQL 8` · `Flyway` · `MyBatis-Plus` · `Vue 3 + Vite`
 
-输入一份 Markdown 技术设计方案（可选关联一个本地只读 Git 仓库做代码核验），输出 Markdown 评审报告。规模：101 个主 Java 类（`reviewboard-app` 91 + `reviewboard-eval` 10）、5 张表、13 个接口、19 个单元测试类（app 17 + eval 2）、3 份金标评测用例。
+输入一份 Markdown 技术设计方案（可选关联一个本地只读 Git 仓库做代码核验），输出 Markdown 评审报告。规模：87 个主 Java 类（`reviewboard-app` 77 + `reviewboard-eval` 10）、5 张表、13 个接口、19 个单元测试类（app 17 + eval 2）、10 份金标评测用例。
 
 ---
 
@@ -49,7 +49,7 @@ flowchart TD
 | 阶段 | 做什么 | 关键实现 |
 |---|---|---|
 | **S1** | 基于 CommonMark AST 按标题层级分块落库（默认上限 1200 字、100 字重叠）；构建任务级内存混合索引，采用 `text-embedding-v4` 向量检索 + 关键词打分加权 RRF 融合（`0.65 / (60 + vecRank) + 0.35 / (60 + kwRank)`，构建或查询阶段 Embedding 不可用均自动降级为纯关键词）；正则预提取 + LLM 归并抽取标准实体词表 `ENT_01~ENT_20`（失败时兜底最多 15 个正则实体） | `pipeline/s1/MarkdownAstChunker`、`TaskHybridSearchIndex`、`CanonicalEntityExtractor` |
-| **S2** | 四个角色并发评审，各自带证据引用产出结构化发现；角色间不共享上下文，单角色工具调用默认上限 8 轮，超限后走无工具优雅收口，避免互相污染与死循环 | `pipeline/s2/S2ParallelReviewService`、`agent/*Reviewer` |
+| **S2** | 四个角色并发评审，各自带证据引用产出结构化发现；角色间不共享上下文，单角色工具调用默认上限 8 轮，超限后走无工具优雅收口，避免互相污染与死循环 | `pipeline/s2/S2ParallelReviewService`、`agent/RoleReviewer` |
 | **S3** | 同时覆盖**文档原文**（含相邻三块 `[chunk-1, chunk, chunk+1]` 防跨块截断）与**本地仓库源码**（经 `RepoPathSandbox.readTextFile` 读取）；每条发现的 `quote` 先做归一化精确子串匹配，失败再走滑动窗口 Levenshtein，相似度 ≥ **0.85** 视为命中并自动回算原文偏移修正引用；未通过者按严重度降级或丢弃（`BLOCKER→SUGGESTION`、`SUGGESTION→INFO`、`INFO` 丢弃并计数落库） | `verifier/SlidingWindowVerifier`、`S3VerifyResult` |
 | **S4** | 按实体锚点分桶比对各角色发现，判定 `DUPLICATE` / `COMPLEMENT` / `CONTRADICT` 三态关系 | `conflict/ConflictClusterService` |
 | **S5** | 只对 `CONTRADICT` 的互斥对，抽出精简摘要发回双方模型做**单轮**反驳，由仲裁模型裁成 `RESOLVED_A` / `RESOLVED_B` / `COMPROMISE` / `UNRESOLVED` | `conflict/CrossChallengeService`、`DebateRecord` |
@@ -107,14 +107,14 @@ flowchart TD
 ```
 reviewboard-app/    核心后端：S1~S6 编排、四角色 Agent、只读沙箱、持久层、REST/SSE、CLI
 ├── pipeline/       s1 解析分块与检索索引 · s2 并行评审
-├── agent/          四个角色 + 提示词构建 + 发现解析
+├── agent/          统一角色接口 RoleReviewer + 提示词构建 + 发现解析
 ├── tool/           只读工具与路径沙箱（按角色静态装配）
 ├── verifier/       S3 滑动窗口证据校验
 ├── conflict/       S4 聚类判定 · S5 单轮质询
 ├── report/         S6 共识合并与 Markdown 渲染
 ├── orchestrator/   任务生命周期、阶段推进、SSE 事件、残留任务回收
 └── infrastructure/ LLM 工厂、预算、埋点、持久层
-reviewboard-eval/   Golden Dataset 评测：3 份金标用例 + Recall/Precision/幻觉率/冲突检出率
+reviewboard-eval/   Golden Dataset 评测：10 份金标用例 + Recall/Precision/幻觉率/冲突检出率
 reviewboard-web/    Vue 3 工作台：Composer、ProgressTheater、DebateArena、ObservabilityPanel、CompareModal
 ```
 
